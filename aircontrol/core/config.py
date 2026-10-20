@@ -56,7 +56,7 @@ class FilterConfig(BaseModel):
 
 
 class IntentConfig(BaseModel):
-    """Legacy intent state machine and threshold parameters."""
+    """Temporal intent feature extraction and deterministic rule-based classifier settings."""
     press_threshold: float = Field(
         default=0.08, gt=0.0, description="Normalized pinch distance threshold to trigger candidate click"
     )
@@ -71,6 +71,39 @@ class IntentConfig(BaseModel):
     )
     drag_delay_ms: float = Field(
         default=250.0, ge=0.0, description="Pinch dwell duration before transitioning to drag (ms)"
+    )
+    enabled: bool = Field(
+        default=False, description="Enable Milestone 4 temporal intent recognition layer"
+    )
+    window_ms: float = Field(
+        default=300.0, gt=0.0, le=2000.0, description="Rolling observation window duration in milliseconds"
+    )
+    max_gap_s: float = Field(
+        default=0.25, gt=0.0, description="Maximum timestamp gap before resetting feature window (seconds)"
+    )
+    stationary_speed_threshold_px_s: float = Field(
+        default=45.0, gt=0.0, description="Instantaneous speed threshold for continuous stationary duration (px/s)"
+    )
+    moving_enter_speed_px_s: float = Field(
+        default=65.0, gt=0.0, description="Hysteresis upper speed threshold to enter MOVING state (px/s)"
+    )
+    stationary_enter_speed_px_s: float = Field(
+        default=40.0, gt=0.0, description="Hysteresis lower speed threshold to enter STATIONARY state (px/s)"
+    )
+    stationary_min_duration_ms: float = Field(
+        default=80.0, ge=0.0, description="Minimum continuous stationary duration required for STATIONARY state (ms)"
+    )
+    gesture_pinch_rate_threshold_per_s: float = Field(
+        default=0.55, gt=0.0, description="Absolute pinch-distance rate of change threshold for GESTURE_TRANSITION (1/s)"
+    )
+    gesture_pinch_proximity_threshold: float = Field(
+        default=0.36, gt=0.0, description="Normalized pinch distance proximity threshold for GESTURE_TRANSITION"
+    )
+    min_state_duration_ms: float = Field(
+        default=60.0, ge=0.0, description="Minimum state duration in milliseconds before non-priority transitions"
+    )
+    direction_change_angle_deg: float = Field(
+        default=60.0, gt=0.0, le=180.0, description="Minimum turn angle in degrees to count as a direction change"
     )
 
 

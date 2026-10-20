@@ -41,7 +41,7 @@ def list_available_cameras(max_test: int = 4, exclude_index: Optional[int] = Non
                     available.append(idx)
                 cap.release()
                 # Yield time for Windows DirectShow COM teardown
-                time.sleep(0.05)
+                time.sleep(0.10)
         except Exception as e:
             logger.debug(f"Probe exception for camera {idx}: {e}")
 
@@ -204,7 +204,7 @@ class VideoCaptureThread(threading.Thread):
 
                 # Warmup read to verify DirectShow filter negotiation
                 warmup_success = False
-                for _ in range(4):
+                for _ in range(10):
                     ret, test_frame = cap.read()
                     if ret and test_frame is not None and test_frame.size > 0:
                         warmup_success = True
