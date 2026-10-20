@@ -1,0 +1,35 @@
+# Virtual environments
+.venv/
+env/
+venv/
+ENV/
+
+# Python cache & artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+build/
+dist/
+
+# Pytest & coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# User profiles and recordings (as specified in AirControl proposal)
+profiles/
+recordings/
+datasets/
+logs/
+*.session.json
+*.jsonl
+
+# Downloaded models & binaries (optional local cache)
+models/*.task
+*.whl
+
+# OS files
+.DS_Store
+Thumbs.db

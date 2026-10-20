@@ -1,0 +1,93 @@
+"""AirControl AI application entry point."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from PySide6.QtWidgets import QApplication
+
+from aircontrol.core.config import AppConfig
+from aircontrol.core.logger import configure_logging, get_logger
+from aircontrol.ui.main_window import MainWindow
+
+logger = get_logger("main")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="AirControl AI Desktop Interface")
+    parser.add_argument(
+        "--preset",
+        choices=["m2_default", "baseline_raw", "m3_fixed", "m3_one_euro", "m3_pinch_aware"],
+        default="m3_pinch_aware",
+        help="Preset configuration (default: m3_pinch_aware)",
+    )
+    parser.add_argument("--camera", type=int, default=0, help="Camera device index (default: 0, -1 for synthetic)")
+    parser.add_argument("--exposure", type=float, default=None, help="Camera exposure value (device dependent)")
+    parser.add_argument("--anchor", choices=["INDEX_MCP", "INDEX_TIP", "MIDDLE_MCP", "WRIST", "PALM_CENTROID"], default=None, help="Override cursor anchor")
+    parser.add_argument("--latch", choices=["true", "false"], default=None, help="Override pinch-onset target latching (true/false)")
+    parser.add_argument("--fc-min", type=float, default=None, help="Override filter minimum cutoff frequency (Hz)")
+    parser.add_argument("--beta", type=float, default=None, help="Override filter speed sensitivity coefficient")
+    parser.add_argument("--d-cutoff", type=float, default=None, help="Override filter derivative cutoff frequency (Hz)")
+    parser.add_argument("--width", type=int, default=640, help="Camera capture width (default: 640)")
+    parser.add_argument("--height", type=int, default=480, help="Camera capture height (default: 480)")
+    parser.add_argument("--fps", type=int, default=30, help="Target framerate (default: 30)")
+    parser.add_argument("--mock-backend", action="store_true", help="Force MockActionBackend without OS injection")
+    parser.add_argument("--synthetic", action="store_true", help="Force synthetic video generator")
+    parser.add_argument("--debug", action="store_true", help="Enable verbose debug logging")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+
+    import logging
+    log_level = logging.DEBUG if args.debug else logging.INFO
+    configure_logging(level=log_level)
+
+    logger.info("Initializing AirControl AI Desktop Application (Milestone 3 - Adaptive Cursor Stabilization)...")
+
+    # Configure per-monitor DPI awareness before creating Qt widgets or initializing screens
+    if sys.platform == "win32":
+        from aircontrol.control.windows import init_process_dpi_awareness
+        init_process_dpi_awareness()
+
+    # Construct configuration from preset and CLI overrides
+    config = AppConfig()
+    if args.preset:
+        config = config.apply_preset(args.preset)
+
+    if args.anchor:
+        config.mapping.anchor = args.anchor
+    if args.latch is not None:
+        config.gesture.latch_enabled = (args.latch.lower() == "true")
+    if args.fc_min is not None:
+        config.filters.fc_min = args.fc_min
+    if args.beta is not None:
+        config.filters.beta = args.beta
+    if args.d_cutoff is not None:
+        config.filters.d_cutoff = args.d_cutoff
+    if args.exposure is not None:
+        config.camera.exposure = args.exposure
+
+    config.camera.device_index = -1 if args.synthetic else args.camera
+    config.camera.width = args.width
+    config.camera.height = args.height
+    config.camera.target_fps = args.fps
+
+    if args.mock_backend:
+        import os
+        os.environ["AIRCONTROL_MOCK_BACKEND"] = "1"
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("AirControl AI")
+    app.setOrganizationName("AirControl")
+
+    window = MainWindow(config=config)
+    window.show()
+
+    logger.info("AirControl AI application event loop running")
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

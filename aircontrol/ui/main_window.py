@@ -1,0 +1,675 @@
+"""Primary PySide6 application window integrating camera, vision pipeline, and telemetry."""
+
+from __future__ import annotations
+
+import collections
+import time
+from typing import Deque, List, Optional
+import numpy as np
+
+from PySide6.QtCore import QObject, QThread, Qt, Signal, Slot
+from PySide6.QtCore import QObject, QThread, Qt, Signal, Slot
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QStatusBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+import os
+import sys
+from pathlib import Path
+
+from aircontrol.control.backend import ActionBackend
+from aircontrol.control.coordinator import ControlCoordinator
+from aircontrol.control.dispatcher import ActionDispatcher, ActionEvent
+from aircontrol.control.filter import FixedLowPassFilter2D, OneEuroFilter2D
+from aircontrol.control.hotkey import GlobalHotkeyListener
+from aircontrol.control.mapping import CoordinateMapper
+from aircontrol.control.mock import MockActionBackend
+from aircontrol.control.windows import WindowsActionBackend, init_process_dpi_awareness
+from aircontrol.core.config import AppConfig
+from aircontrol.core.logger import get_logger
+from aircontrol.core.queue import DropOldestQueue
+from aircontrol.core.types import (
+    ControlState,
+    FramePacket,
+    LandmarkPacket,
+    LatencyMetrics,
+)
+from aircontrol.gestures.pinch import PinchDetector
+from aircontrol.gestures.scroll import ScrollDetector
+from aircontrol.recording.session import SessionRecorder
+from aircontrol.ui.dashboard import MetricsDashboard
+from aircontrol.ui.viewport import VideoViewport
+from aircontrol.vision.camera import VideoCaptureThread, list_available_cameras
+from aircontrol.vision.detector import HandLandmarkDetector
+from aircontrol.vision.overlay import draw_landmarks_on_image, draw_telemetry_hud
+
+logger = get_logger("ui.main_window")
+
+
+class PipelineWorker(QThread):
+    """Background worker thread processing frames from queue and running landmark inference."""
+
+    # Signal emitted when a new frame and landmark telemetry are ready for display
+    frame_ready = Signal(object, object, object, object)  # (annotated_bgr_image, LandmarkPacket, LatencyMetrics, ActionEvent)
+    error_occurred = Signal(str)
+
+    def __init__(
+        self,
+        frame_queue: DropOldestQueue[FramePacket],
+        detector: HandLandmarkDetector,
+        coordinator: ControlCoordinator,
+        dispatcher: Optional[ActionDispatcher] = None,
+        recorder: Optional[SessionRecorder] = None,
+        preset_name: str = "m2_default",
+        debug_mode: bool = False,
+        parent: Optional[QObject] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.frame_queue = frame_queue
+        self.detector = detector
+        self.coordinator = coordinator
+        self.dispatcher = dispatcher
+        self.recorder = recorder or SessionRecorder()
+        self.preset_name = preset_name
+        self.debug_mode = debug_mode
+        self._running = True
+
+        # Rolling window history for FPS and latency stats (60 frames)
+        self._window_size = 60
+        self._capture_latencies: Deque[float] = collections.deque(maxlen=self._window_size)
+        self._infer_latencies: Deque[float] = collections.deque(maxlen=self._window_size)
+        self._total_latencies: Deque[float] = collections.deque(maxlen=self._window_size)
+        self._frame_times: Deque[float] = collections.deque(maxlen=self._window_size)
+        self._processed_count = 0
+
+    def stop(self) -> None:
+        """Signal worker thread to stop."""
+        self._running = False
+
+    def run(self) -> None:
+        """Continuous pipeline loop consuming frames, extracting landmarks, and dispatching actions."""
+        logger.info("PipelineWorker thread started")
+        while self._running:
+            try:
+                # Wait for next frame (short timeout so stop event is responsive)
+                frame_packet = self.frame_queue.get(timeout=0.2)
+            except TimeoutError:
+                continue
+            except Exception as e:
+                logger.error(f"Error fetching from frame queue: {e}")
+                continue
+
+            try:
+                now = time.perf_counter()
+                self._frame_times.append(now)
+                self._processed_count += 1
+
+                # 1. Run landmark detection
+                landmark_packet = self.detector.detect(frame_packet)
+
+                # 2. Process actions through dispatcher (which updates monotonic tracking state machine)
+                action_event: Optional[ActionEvent] = None
+                if self.dispatcher is not None:
+                    action_event = self.dispatcher.process_frame(landmark_packet)
+                    if self.recorder is not None:
+                        self.recorder.record_frame(landmark_packet, action_event)
+                else:
+                    # If dispatcher is not attached, maintain coordinator tracking state directly
+                    self.coordinator.update_tracking(has_hand=landmark_packet.has_hand)
+
+                # 3. Calculate latency metrics
+                self._capture_latencies.append(landmark_packet.capture_latency_ms)
+                self._infer_latencies.append(landmark_packet.inference_latency_ms)
+                self._total_latencies.append(landmark_packet.total_latency_ms)
+
+                # Rolling FPS
+                fps = 0.0
+                if len(self._frame_times) >= 2:
+                    time_span = self._frame_times[-1] - self._frame_times[0]
+                    if time_span > 0:
+                        fps = (len(self._frame_times) - 1) / time_span
+
+                metrics = LatencyMetrics(
+                    fps=fps,
+                    capture_median_ms=float(np.median(self._capture_latencies)) if self._capture_latencies else 0.0,
+                    capture_p95_ms=float(np.percentile(self._capture_latencies, 95)) if self._capture_latencies else 0.0,
+                    inference_median_ms=float(np.median(self._infer_latencies)) if self._infer_latencies else 0.0,
+                    inference_p95_ms=float(np.percentile(self._infer_latencies, 95)) if self._infer_latencies else 0.0,
+                    total_median_ms=float(np.median(self._total_latencies)) if self._total_latencies else 0.0,
+                    total_p95_ms=float(np.percentile(self._total_latencies, 95)) if self._total_latencies else 0.0,
+                    frames_processed=self._processed_count,
+                    frames_dropped=self.frame_queue.dropped_count,
+                )
+
+                # 5. Render visualization overlay with 21 landmarks, active region, and gesture HUD
+                margin_x = self.dispatcher.mapper.active_margin_x if self.dispatcher else 0.15
+                margin_y = self.dispatcher.mapper.active_margin_y if self.dispatcher else 0.15
+                annotated_image = draw_landmarks_on_image(
+                    landmark_packet.image,
+                    landmark_packet.hands,
+                    margin_x=margin_x,
+                    margin_y=margin_y,
+                )
+                annotated_image = draw_telemetry_hud(
+                    annotated_image,
+                    metrics=metrics,
+                    control_state=self.coordinator.state,
+                    packet=landmark_packet,
+                    action_event=action_event,
+                    preset_name=self.preset_name,
+                    debug_mode=self.debug_mode,
+                )
+
+                # 6. Emit to UI thread
+                self.frame_ready.emit(annotated_image, landmark_packet, metrics, action_event)
+            except Exception as e:
+                logger.exception(f"Unhandled error in pipeline frame processing: {e}")
+                self.coordinator.handle_pipeline_exception(e)
+                if self.recorder is not None:
+                    self.recorder.record_error(str(e))
+                self.error_occurred.emit(str(e))
+
+        logger.info("PipelineWorker thread terminated")
+
+
+class MainWindow(QMainWindow):
+    """Main application window for AirControl AI."""
+
+    estop_signal = Signal()
+
+    def __init__(
+        self,
+        config: Optional[AppConfig] = None,
+        action_backend: Optional[ActionBackend] = None,
+    ) -> None:
+        super().__init__()
+        self.config = config or AppConfig()
+        self.setWindowTitle(f"AirControl AI — Touchless Air-Mouse (Milestone 3: {self.config.preset})")
+        self.resize(1100, 740)
+        self.setMinimumSize(800, 560)
+        self._apply_dark_theme()
+        self._is_shut_down: bool = False
+
+        # Core components
+        self.frame_queue: DropOldestQueue[FramePacket] = DropOldestQueue(maxsize=1)
+
+        # Select backend: force MockActionBackend in tests or non-windows; WindowsActionBackend otherwise
+        if action_backend is not None:
+            self.action_backend: ActionBackend = action_backend
+        elif os.environ.get("AIRCONTROL_MOCK_BACKEND") == "1" or os.environ.get("QT_QPA_PLATFORM") == "offscreen" or sys.platform != "win32":
+            self.action_backend = MockActionBackend()
+        else:
+            self.action_backend = WindowsActionBackend()
+
+        self.coordinator = ControlCoordinator(
+            backend=self.action_backend,
+            initial_state=ControlState.DISABLED,
+            grace_period_s=self.config.safety.tracking_loss_grace_ms / 1000.0,
+            reacquisition_hold_s=self.config.safety.reacquisition_open_ms / 1000.0,
+        )
+        self.detector = HandLandmarkDetector(self.config.tracking)
+
+        # Milestone 2.1 components: Multi-monitor virtual coordinate mapping, gestures, dispatcher, recorder
+        screen_bounds = self.action_backend.get_screen_bounds()
+        self.mapper = CoordinateMapper(
+            screen_size=(screen_bounds[2], screen_bounds[3]),
+            screen_origin=(screen_bounds[0], screen_bounds[1]),
+            anchor=self.config.mapping.anchor,
+            active_margin_x=self.config.mapping.active_margin_x,
+            active_margin_y=self.config.mapping.active_margin_y,
+            mirror_x=self.config.mapping.mirror_x,
+            mirror_y=self.config.mapping.mirror_y,
+        )
+        self.pinch_detector = PinchDetector(
+            press_threshold=self.config.gesture.press_threshold,
+            release_threshold=self.config.gesture.release_threshold,
+            hysteresis_enabled=self.config.gesture.hysteresis_enabled,
+            rearm_enabled=self.config.gesture.rearm_enabled,
+        )
+        self.scroll_detector = ScrollDetector(
+            threshold=self.config.gesture.scroll_threshold,
+        )
+        # Milestone 3: Filter instantiation matching active preset
+        self.filter: Optional[OneEuroFilter2D] = None
+        if self.config.filters.filter_type == "one_euro":
+            self.filter = OneEuroFilter2D(
+                fc_min=self.config.filters.fc_min,
+                beta=self.config.filters.beta,
+                d_cutoff=self.config.filters.d_cutoff,
+                max_gap_s=self.config.filters.max_gap_s,
+                pinch_stabilization=self.config.filters.pinch_stabilization,
+            )
+        elif self.config.filters.filter_type == "fixed":
+            self.filter = FixedLowPassFilter2D(
+                cutoff_hz=self.config.filters.fc_min,
+                max_gap_s=self.config.filters.max_gap_s,
+            )
+
+        self.dispatcher = ActionDispatcher(
+            backend=self.action_backend,
+            coordinator=self.coordinator,
+            mapper=self.mapper,
+            pinch_detector=self.pinch_detector,
+            scroll_detector=self.scroll_detector,
+            filter=self.filter,
+            latch_enabled=self.config.gesture.latch_enabled,
+            latch_radius_px=self.config.gesture.latch_radius_px,
+            latch_timeout_s=self.config.gesture.latch_timeout_s,
+        )
+        self.recorder = SessionRecorder(config=self.config)
+        self.coordinator.register_state_callback(self.recorder.record_state_transition)
+
+        self.capture_thread = VideoCaptureThread(
+            config=self.config.camera,
+            output_queue=self.frame_queue,
+            force_synthetic=(self.config.camera.device_index < 0),
+        )
+
+        # Build UI layout
+        self._init_ui()
+        self._init_shortcuts()
+
+        # Connect thread-safe signal for emergency stop hotkey
+        self.estop_signal.connect(self._update_ui_on_estop)
+
+        # Initialize global Win32 hotkey listener (Ctrl+Alt+Shift+Q)
+        if sys.platform == "win32" and not (os.environ.get("AIRCONTROL_MOCK_BACKEND") == "1" or os.environ.get("QT_QPA_PLATFORM") == "offscreen"):
+            self.hotkey_listener: Optional[GlobalHotkeyListener] = GlobalHotkeyListener(
+                on_emergency_stop=self._on_estop_from_hotkey
+            )
+            self.hotkey_listener.start()
+        else:
+            self.hotkey_listener = None
+
+        # Start Pipeline Worker with active preset
+        self.worker = PipelineWorker(
+            frame_queue=self.frame_queue,
+            detector=self.detector,
+            coordinator=self.coordinator,
+            dispatcher=self.dispatcher,
+            recorder=self.recorder,
+            preset_name=self.config.preset,
+            debug_mode=getattr(self, "debug_mode", False),
+        )
+        self.worker.frame_ready.connect(self._on_frame_ready)
+        self.worker.error_occurred.connect(self._on_pipeline_error)
+
+        # Start background threads
+        self.capture_thread.start()
+        self.worker.start()
+
+    def _apply_dark_theme(self) -> None:
+        """Apply modern dark CSS stylesheet."""
+        self.setStyleSheet(
+            """
+            QMainWindow {
+                background-color: #101012;
+            }
+            QWidget {
+                color: #e0e0e0;
+                font-family: 'Segoe UI', -apple-system, sans-serif;
+            }
+            QComboBox {
+                background-color: #1e1e24;
+                border: 1px solid #32323a;
+                border-radius: 4px;
+                padding: 4px 10px;
+                color: #ffffff;
+                min-width: 130px;
+            }
+            QComboBox::drop-down {
+                border: none;
+            }
+            QPushButton {
+                background-color: #24242c;
+                border: 1px solid #3a3a44;
+                border-radius: 4px;
+                padding: 6px 14px;
+                color: #ffffff;
+                font-weight: 500;
+            }
+            QPushButton:hover {
+                background-color: #32323e;
+            }
+            QPushButton:pressed {
+                background-color: #1a1a20;
+            }
+            QStatusBar {
+                background-color: #0d0d0f;
+                color: #888899;
+                border-top: 1px solid #202026;
+            }
+            """
+        )
+
+    def _init_shortcuts(self) -> None:
+        """Register window-local keyboard shortcuts for emergency stop."""
+        self.shortcut_estop_esc = QShortcut(QKeySequence("Escape"), self)
+        self.shortcut_estop_esc.activated.connect(self._on_estop_clicked)
+
+    def _init_ui(self) -> None:
+        central = QWidget(self)
+        self.setCentralWidget(central)
+        root_layout = QVBoxLayout(central)
+        root_layout.setContentsMargins(12, 12, 12, 12)
+        root_layout.setSpacing(10)
+
+        # 1. Top Control Bar (Camera selection & actions)
+        top_bar = QHBoxLayout()
+        top_bar.setSpacing(10)
+
+        cam_label = QLabel("Camera Device:")
+        cam_label.setStyleSheet("font-weight: bold; color: #a0a0b0;")
+        top_bar.addWidget(cam_label)
+
+        self.cam_combo = QComboBox()
+        self._populate_cameras()
+        self.cam_combo.currentIndexChanged.connect(self._on_camera_changed)
+        top_bar.addWidget(self.cam_combo)
+
+        self.btn_refresh_cams = QPushButton("Refresh Devices")
+        self.btn_refresh_cams.clicked.connect(self._populate_cameras)
+        top_bar.addWidget(self.btn_refresh_cams)
+
+        self.btn_reconnect_cam = QPushButton("Reconnect Camera")
+        self.btn_reconnect_cam.setToolTip("Reconnect or restart the selected camera device")
+        self.btn_reconnect_cam.clicked.connect(self._on_reconnect_camera_clicked)
+        top_bar.addWidget(self.btn_reconnect_cam)
+
+        top_bar.addSpacing(20)
+
+        # Safe Startup / Arm Toggle
+        self.btn_arm = QPushButton("ARM DESKTOP CONTROL")
+        self.btn_arm.setStyleSheet(
+            "background-color: #2b2b10; color: #ffd600; border: 1px solid #665500; font-weight: bold;"
+        )
+        self.btn_arm.setToolTip("Click to arm desktop mouse control (Index MCP anchor, pinch-to-click).")
+        self.btn_arm.clicked.connect(self._on_arm_clicked)
+        top_bar.addWidget(self.btn_arm)
+
+        # Global Emergency Stop
+        self.btn_estop = QPushButton("EMERGENCY STOP (Esc / Ctrl+Alt+Shift+Q)")
+        self.btn_estop.setStyleSheet(
+            "background-color: #4a0000; color: #ff5252; border: 1px solid #b71c1c; font-weight: bold;"
+        )
+        self.btn_estop.clicked.connect(self._on_estop_clicked)
+        top_bar.addWidget(self.btn_estop)
+
+        top_bar.addStretch()
+        root_layout.addLayout(top_bar)
+
+        # 2. Main Content Split (Viewport Left, Dashboard Right)
+        content_layout = QHBoxLayout()
+        content_layout.setSpacing(12)
+
+        self.viewport = VideoViewport(self)
+        content_layout.addWidget(self.viewport, stretch=3)
+
+        self.dashboard = MetricsDashboard(self)
+        self.dashboard.setFixedWidth(320)
+        content_layout.addWidget(self.dashboard, stretch=1)
+
+        root_layout.addLayout(content_layout, stretch=1)
+
+        # Status Bar
+        self.statusBar = QStatusBar()
+        self.setStatusBar(self.statusBar)
+        self.statusBar.showMessage("AirControl AI Initialized - Safe Mode (Control Disabled)")
+
+    def _populate_cameras(self) -> None:
+        """Scan system cameras and populate dropdown with explicit synthetic option."""
+        self.cam_combo.blockSignals(True)
+        self.cam_combo.clear()
+
+        exclude = None
+        if hasattr(self, "capture_thread") and self.capture_thread.is_connected:
+            exclude = self.config.camera.device_index
+
+        cams = list_available_cameras(max_test=4, exclude_index=exclude)
+        for idx in cams:
+            self.cam_combo.addItem(f"Camera Device {idx}", idx)
+
+        # Always offer explicit synthetic stream for simulation and headless testing
+        self.cam_combo.addItem("Simulated Stream (Testing)", -1)
+
+        # Retain currently active device selection if present
+        current_idx = self.cam_combo.findData(self.config.camera.device_index)
+        if current_idx >= 0:
+            self.cam_combo.setCurrentIndex(current_idx)
+
+        self.cam_combo.blockSignals(False)
+
+    def _on_camera_changed(self, index: int) -> None:
+        data = self.cam_combo.currentData()
+        if data is not None:
+            val = int(data)
+            if val == -1:
+                logger.info("User explicitly switched to Simulated Stream mode")
+                self.capture_thread.change_camera(-1, force_synthetic=True)
+            else:
+                logger.info(f"User switched to physical camera device {val}")
+                self.capture_thread.change_camera(val, force_synthetic=False)
+
+    def _on_reconnect_camera_clicked(self) -> None:
+        """Trigger an explicit camera reconnection / restart."""
+        data = self.cam_combo.currentData()
+        if data is not None:
+            val = int(data)
+            logger.info(f"User explicitly requested camera reconnection for device {val}")
+            self.statusBar.showMessage(f"Reconnecting camera device {val}...")
+            if val == -1:
+                self.capture_thread.change_camera(-1, force_synthetic=True)
+            else:
+                self.capture_thread.change_camera(val, force_synthetic=False)
+
+    def _on_arm_clicked(self) -> None:
+        """Handle arming desktop control."""
+        if self.coordinator.state == ControlState.ACTIVE_CONTROL:
+            self.coordinator.disarm_control()
+            self.btn_arm.setText("ARM DESKTOP CONTROL")
+            self.btn_arm.setStyleSheet(
+                "background-color: #2b2b10; color: #ffd600; border: 1px solid #665500; font-weight: bold;"
+            )
+            self.statusBar.showMessage("Desktop Control DISARMED - Safe Mode Active")
+        else:
+            if self.coordinator.state == ControlState.EMERGENCY_STOP:
+                self.coordinator.reset_emergency_stop()
+
+            success = self.coordinator.arm_control()
+            if success:
+                self.btn_arm.setText("DISARM CONTROL")
+                self.btn_arm.setStyleSheet(
+                    "background-color: #0d3810; color: #4caf50; border: 1px solid #1b5e20; font-weight: bold;"
+                )
+                self.statusBar.showMessage("Desktop Control ARMED - Live Air-Mouse Active (Index MCP Anchor)")
+
+    def _on_estop_from_hotkey(self) -> None:
+        """Invoked from background Win32 hotkey thread."""
+        logger.warning("Global emergency stop hotkey triggered!")
+        # Instant release in background thread
+        self.coordinator.emergency_stop(trigger="global_hotkey", reason="Ctrl+Alt+Shift+Q")
+        # Notify UI thread
+        self.estop_signal.emit()
+
+    def _on_estop_clicked(self) -> None:
+        """Handle emergency stop button click or local Escape shortcut."""
+        self.coordinator.emergency_stop(trigger="ui_estop_button", reason="Emergency stop button or local Esc pressed")
+        self._update_ui_on_estop()
+
+    @Slot()
+    def _update_ui_on_estop(self) -> None:
+        """Update GUI widgets to reflect emergency stop state."""
+        self.btn_arm.setText("ARM DESKTOP CONTROL")
+        self.btn_arm.setStyleSheet(
+            "background-color: #2b2b10; color: #ffd600; border: 1px solid #665500; font-weight: bold;"
+        )
+        self.statusBar.setStyleSheet("background-color: #4a0000; color: #ff8888; font-weight: bold;")
+        self.statusBar.showMessage("EMERGENCY STOP ENGAGED - All actions halted and mouse buttons released")
+
+    @Slot(str)
+    def _on_pipeline_error(self, err_text: str) -> None:
+        """Slot receiving unhandled errors from background pipeline worker."""
+        logger.error(f"Pipeline error reported: {err_text}")
+        self.statusBar.setStyleSheet("background-color: #4a0000; color: #ff8888; font-weight: bold;")
+        self.statusBar.showMessage(f"Pipeline Error: {err_text}")
+
+    @Slot(object, object, object, object)
+    def _on_frame_ready(
+        self,
+        annotated_image: np.ndarray,
+        packet: LandmarkPacket,
+        metrics: LatencyMetrics,
+        action_event: Optional[ActionEvent],
+    ) -> None:
+        """Slot receiving processed frames and telemetry from background worker."""
+        # 1. Update video viewport
+        self.viewport.update_frame(annotated_image)
+
+        # 2. Update dashboard cards
+        self.dashboard.update_metrics(
+            packet,
+            metrics,
+            self.coordinator.state,
+            action_event,
+            preset_name=self.config.preset,
+        )
+
+        # 3. Update status bar with accurate latency labeling and hardware warnings
+        cam_err = self.capture_thread.last_error
+        if cam_err:
+            self.statusBar.setStyleSheet("background-color: #382400; color: #ffcc00;")
+            self.statusBar.showMessage(f"Camera Warning: {cam_err} (Click 'Reconnect Camera' to retry)")
+        elif self.coordinator.state == ControlState.EMERGENCY_STOP:
+            self.statusBar.setStyleSheet("background-color: #4a0000; color: #ff8888; font-weight: bold;")
+            gesture_info = f"Preview Gesture: {action_event.gesture_name}" if action_event else "Preview: --"
+            self.statusBar.showMessage(f"EMERGENCY STOP ENGAGED (Actions Blocked) | {gesture_info} | Press ARM to Resume")
+        else:
+            self.statusBar.setStyleSheet("")
+            mode_str = "Simulated" if self.capture_thread.is_synthetic else f"Camera #{self.config.camera.device_index}"
+            gesture_info = f"Gesture: {action_event.gesture_name}" if action_event else "Gesture: --"
+            cursor_info = f"Cursor: {action_event.cursor_pos}" if action_event else ""
+            self.statusBar.showMessage(
+                f"Mode: {mode_str} | {gesture_info} {cursor_info} | "
+                f"Software Latency: {packet.software_pipeline_latency_ms:.1f}ms (Infer: {packet.inference_latency_ms:.1f}ms) | "
+                f"Read Wait: {packet.capture_latency_ms:.1f}ms | Detector: {self.detector.backend_type.upper()}"
+            )
+
+    def update_filter_params(
+        self,
+        fc_min: Optional[float] = None,
+        beta: Optional[float] = None,
+        d_cutoff: Optional[float] = None,
+    ) -> bool:
+        """Safely update filter parameters while control is disarmed (DISABLED)."""
+        if self.coordinator.state != ControlState.DISABLED:
+            logger.warning("Rejecting filter parameter modification: control must be DISARMED first.")
+            return False
+
+        if fc_min is not None and fc_min > 0:
+            self.config.filters.fc_min = fc_min
+            if self.filter is not None:
+                self.filter.fc_min = fc_min
+        if beta is not None and beta >= 0:
+            self.config.filters.beta = beta
+            if self.filter is not None:
+                self.filter.beta = beta
+        if d_cutoff is not None and d_cutoff > 0:
+            self.config.filters.d_cutoff = d_cutoff
+            if self.filter is not None:
+                self.filter.d_cutoff = d_cutoff
+
+        logger.info(
+            f"Filter parameters safely updated while disarmed: fc_min={self.config.filters.fc_min}, "
+            f"beta={self.config.filters.beta}, d_cutoff={self.config.filters.d_cutoff}"
+        )
+        return True
+
+    def shutdown(self) -> None:
+        """Deterministic, idempotent shutdown ordering for all threads and resources."""
+        if getattr(self, "_is_shut_down", False):
+            return
+        self._is_shut_down = True
+        logger.info("Initiating deterministic shutdown...")
+
+        # 1. Immediately disarm coordinator and release all held mouse buttons
+        try:
+            if hasattr(self, "coordinator") and self.coordinator is not None:
+                self.coordinator.disarm_control(trigger="shutdown", reason="application_shutdown")
+            if hasattr(self, "action_backend") and self.action_backend is not None:
+                self.action_backend.release_all()
+        except Exception as e:
+            logger.warning(f"Error during input disarm in shutdown: {e}")
+
+        # 2. Stop new work submissions: signal capture thread and worker to stop
+        try:
+            if hasattr(self, "capture_thread") and self.capture_thread is not None:
+                self.capture_thread.stop()
+            if hasattr(self, "worker") and self.worker is not None:
+                self.worker.stop()
+        except Exception as e:
+            logger.warning(f"Error signaling thread stop in shutdown: {e}")
+
+        # 3. Wait for worker thread to finish processing current frame before touching detector
+        try:
+            if hasattr(self, "worker") and self.worker is not None:
+                if self.worker.isRunning():
+                    if not self.worker.wait(2000):
+                        logger.warning("PipelineWorker did not finish within 2.0s; terminating...")
+                        self.worker.terminate()
+                        self.worker.wait(500)
+        except Exception as e:
+            logger.warning(f"Error stopping PipelineWorker in shutdown: {e}")
+
+        # 4. Wait for capture thread to release camera and join
+        try:
+            if hasattr(self, "capture_thread") and self.capture_thread is not None:
+                self.capture_thread.join(timeout=2.0)
+        except Exception as e:
+            logger.warning(f"Error waiting for capture thread in shutdown: {e}")
+
+        # 5. Now that worker is fully stopped, safely close detector
+        try:
+            if hasattr(self, "detector") and self.detector is not None:
+                self.detector.close()
+        except Exception as e:
+            logger.warning(f"Error closing detector in shutdown: {e}")
+
+        # 6. Terminate global hotkey listener
+        try:
+            if hasattr(self, "hotkey_listener") and self.hotkey_listener is not None:
+                self.hotkey_listener.stop()
+                self.hotkey_listener.join(timeout=1.0)
+                self.hotkey_listener = None
+        except Exception as e:
+            logger.warning(f"Error stopping hotkey listener in shutdown: {e}")
+
+        # 7. Flush and close session recorder
+        try:
+            if hasattr(self, "recorder") and self.recorder is not None:
+                self.recorder.close()
+        except Exception as e:
+            logger.warning(f"Error closing recorder in shutdown: {e}")
+
+        # 8. Final safety release of all mouse buttons
+        try:
+            if hasattr(self, "action_backend") and self.action_backend is not None:
+                self.action_backend.release_all()
+        except Exception:
+            pass
+
+        logger.info("Deterministic shutdown completed successfully.")
+
+    def closeEvent(self, event) -> None:
+        """Handle window close event with deterministic cleanup."""
+        self.shutdown()
+        event.accept()

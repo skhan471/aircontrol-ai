@@ -1,0 +1,310 @@
+"""Deterministic session replay engine for reproducible ablation and validation studies."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+
+from aircontrol.control.coordinator import ControlCoordinator
+from aircontrol.control.dispatcher import ActionDispatcher, ActionEvent
+from aircontrol.control.filter import FixedLowPassFilter2D, OneEuroFilter2D
+from aircontrol.control.mapping import CoordinateMapper
+from aircontrol.control.mock import MockActionBackend
+from aircontrol.core.config import AppConfig
+from aircontrol.core.logger import get_logger
+from aircontrol.core.types import (
+    ControlState,
+    HandLandmarks,
+    LANDMARK_NAMES,
+    LandmarkPacket,
+    LandmarkPoint,
+    Point3D,
+)
+from aircontrol.gestures.pinch import PinchDetector
+from aircontrol.gestures.scroll import ScrollDetector
+from aircontrol.recording.session import SessionRecorder
+
+logger = get_logger("recording.replay")
+
+
+@dataclass
+class ReplayComparison:
+    """Detailed frame-by-frame comparison between recorded decisions and replayed decisions."""
+    frame_id: int
+    recorded_gesture: str
+    replayed_gesture: str
+    recorded_cursor: Tuple[int, int]
+    replayed_cursor: Tuple[int, int]
+    gesture_matched: bool
+    cursor_matched: bool
+    action_event: ActionEvent
+
+
+@dataclass
+class ReplaySummary:
+    """Aggregate statistics summarizing session replay fidelity."""
+    session_id: str
+    total_frames: int
+    frames_with_tracking: int
+    preset_used: str
+    gesture_match_count: int
+    gesture_match_rate: float
+    cursor_match_count: int
+    cursor_match_rate: float
+    is_deterministic: bool
+    comparisons: List[ReplayComparison]
+    recorded_preset: str = "m2_default"
+    is_cross_preset_ablation: bool = False
+
+
+class DeterministicReplayer:
+    """Engine replaying recorded landmark streams through gesture detectors and action dispatchers.
+
+    Operates entirely offline without camera hardware and without real OS input injection.
+    Allows comparing different presets (e.g. baseline_raw vs m2_default vs m3_one_euro) against the same
+    ground-truth landmark stream with timestamp-aligned simulation.
+    """
+
+    def __init__(
+        self,
+        config: Optional[AppConfig] = None,
+        preset: Optional[str] = None,
+    ) -> None:
+        self._explicit_config = config
+        self._explicit_preset = preset
+        self.config = config or AppConfig()
+        if preset is not None:
+            self.config = self.config.apply_preset(preset)
+
+    def _reconstruct_packet_from_record(
+        self,
+        frame_rec: Dict[str, Any],
+        width: int,
+        height: int,
+    ) -> LandmarkPacket:
+        """Reconstruct a typed LandmarkPacket from a JSONL frame record."""
+        frame_id = frame_rec.get("frame_id", 0)
+        ts = frame_rec.get("timestamps", {})
+        has_tracking = frame_rec.get("has_tracking", False)
+
+        hands: List[HandLandmarks] = []
+        if has_tracking and frame_rec.get("landmarks_2d"):
+            raw_2d = frame_rec["landmarks_2d"]
+            raw_world = frame_rec.get("landmarks_world")
+
+            landmarks: List[LandmarkPoint] = []
+            for i, p in enumerate(raw_2d):
+                name = LANDMARK_NAMES[i] if i < len(LANDMARK_NAMES) else f"LANDMARK_{i}"
+                x, y, z = p[0], p[1], p[2]
+                vis = p[3] if len(p) > 3 else None
+                pres = p[4] if len(p) > 4 else None
+                landmarks.append(
+                    LandmarkPoint(
+                        index=i,
+                        name=name,
+                        x=x,
+                        y=y,
+                        z=z,
+                        visibility=vis,
+                        presence=pres,
+                    )
+                )
+
+            world_landmarks: Optional[List[Point3D]] = None
+            if raw_world and len(raw_world) == 21:
+                world_landmarks = [Point3D(w[0], w[1], w[2]) for w in raw_world]
+
+            hands.append(
+                HandLandmarks(
+                    handedness=frame_rec.get("handedness", "Right") or "Right",
+                    score=frame_rec.get("confidence", 1.0) or 1.0,
+                    landmarks=landmarks,
+                    world_landmarks=world_landmarks,
+                )
+            )
+
+        # Minimal black canvas for packet signature
+        dummy_img = np.zeros((height, width, 3), dtype=np.uint8)
+
+        return LandmarkPacket(
+            frame_id=frame_id,
+            t_capture_start_ns=ts.get("capture_start_ns", 0),
+            t_capture_end_ns=ts.get("capture_end_ns", 0),
+            t_infer_start_ns=ts.get("infer_start_ns", 0),
+            t_infer_end_ns=ts.get("infer_end_ns", 0),
+            image=dummy_img,
+            hands=hands,
+            width=width,
+            height=height,
+        )
+
+    def replay_session(
+        self,
+        session_file_path: Path,
+        arm_on_start: Optional[bool] = None,
+    ) -> ReplaySummary:
+        """Execute deterministic offline replay of a recorded JSONL session file."""
+        header, frame_records, events = SessionRecorder.load_jsonl(session_file_path)
+
+        session_id = header.get("session_id", session_file_path.stem)
+        recorded_preset = header.get("preset", "m2_default")
+        if self._explicit_config is None and self._explicit_preset is None and recorded_preset:
+            try:
+                self.config = AppConfig.from_preset(recorded_preset)
+            except Exception:
+                pass
+        is_cross_preset = (self.config.preset != recorded_preset)
+        res = header.get("camera_resolution", [640, 480])
+        cam_w, cam_h = int(res[0]), int(res[1])
+
+        # Filter and sort recorded state transition events
+        state_events = sorted(
+            [e for e in events if e.get("type") == "state_transition"],
+            key=lambda x: x.get("timestamp_ns", 0),
+        )
+        event_idx = 0
+
+        # Reset all stateful components for deterministic execution
+        backend = MockActionBackend()
+        if arm_on_start is not None:
+            initial_state = ControlState.ACTIVE_CONTROL if arm_on_start else ControlState.DISABLED
+        elif frame_records and "control_state" in frame_records[0]:
+            try:
+                initial_state = ControlState(frame_records[0]["control_state"])
+            except ValueError:
+                initial_state = ControlState.ACTIVE_CONTROL
+        else:
+            initial_state = ControlState.ACTIVE_CONTROL
+        coordinator = ControlCoordinator(backend=backend, initial_state=initial_state)
+
+        mapper = CoordinateMapper(
+            screen_size=backend.get_screen_size(),
+            anchor=self.config.mapping.anchor,
+            active_margin_x=self.config.mapping.active_margin_x,
+            active_margin_y=self.config.mapping.active_margin_y,
+            mirror_x=self.config.mapping.mirror_x,
+            mirror_y=self.config.mapping.mirror_y,
+        )
+        pinch_detector = PinchDetector(
+            press_threshold=self.config.gesture.press_threshold,
+            release_threshold=self.config.gesture.release_threshold,
+            hysteresis_enabled=self.config.gesture.hysteresis_enabled,
+            rearm_enabled=self.config.gesture.rearm_enabled,
+        )
+        scroll_detector = ScrollDetector(scroll_threshold=self.config.gesture.scroll_threshold)
+
+        # Instantiate filter matching active preset configuration
+        filter_inst: Optional[OneEuroFilter2D] = None
+        if self.config.filters.filter_type == "one_euro":
+            filter_inst = OneEuroFilter2D(
+                fc_min=self.config.filters.fc_min,
+                beta=self.config.filters.beta,
+                d_cutoff=self.config.filters.d_cutoff,
+                max_gap_s=self.config.filters.max_gap_s,
+                pinch_stabilization=self.config.filters.pinch_stabilization,
+            )
+        elif self.config.filters.filter_type == "fixed":
+            filter_inst = FixedLowPassFilter2D(
+                cutoff_hz=self.config.filters.fc_min,
+                max_gap_s=self.config.filters.max_gap_s,
+            )
+
+        dispatcher = ActionDispatcher(
+            backend=backend,
+            coordinator=coordinator,
+            mapper=mapper,
+            pinch_detector=pinch_detector,
+            scroll_detector=scroll_detector,
+            filter=filter_inst,
+            latch_enabled=self.config.gesture.latch_enabled,
+            latch_radius_px=self.config.gesture.latch_radius_px,
+            latch_timeout_s=self.config.gesture.latch_timeout_s,
+        )
+
+        comparisons: List[ReplayComparison] = []
+        gesture_matches = 0
+        cursor_matches = 0
+        tracking_frames = 0
+
+        for frame_rec in frame_records:
+            packet = self._reconstruct_packet_from_record(frame_rec, cam_w, cam_h)
+            if packet.has_hand:
+                tracking_frames += 1
+
+            # Extract monotonic timestamp from recorded frame
+            ts_dict = frame_rec.get("timestamps", {})
+            frame_ts_ns = ts_dict.get("dispatch_end_ns") or ts_dict.get("capture_end_ns") or 0
+            frame_ts_s = (frame_ts_ns / 1e9) if frame_ts_ns > 0 else None
+
+            # Replay any recorded state transition events that occurred at or before this frame
+            while (
+                event_idx < len(state_events)
+                and frame_ts_ns > 0
+                and state_events[event_idx].get("timestamp_ns", 0) <= frame_ts_ns
+            ):
+                ev = state_events[event_idx]
+                trig = ev.get("trigger", "")
+                reason = ev.get("reason", "")
+                new_st = ev.get("new_state", "")
+                if trig in ("ui_arm_button", "arm_control") or new_st == "ACTIVE_CONTROL":
+                    coordinator.arm_control(trigger=trig, reason=reason)
+                elif trig in ("ui_estop_button", "emergency_stop") or new_st == "EMERGENCY_STOP":
+                    coordinator.emergency_stop(trigger=trig, reason=reason)
+                elif trig in ("user_reset", "reset_requested"):
+                    coordinator.reset_emergency_stop(trigger=trig, reason=reason)
+                elif trig in ("ui_disarm_button", "disarm_control", "shutdown") or new_st == "DISABLED":
+                    coordinator.disarm_control(trigger=trig, reason=reason)
+                event_idx += 1
+
+            action_evt = dispatcher.process_frame(packet, timestamp_s=frame_ts_s)
+
+            rec_gesture = frame_rec.get("gesture", "NONE")
+            rec_cursor = tuple(frame_rec.get("cursor_screen", [0, 0]))
+            rep_gesture = action_evt.gesture_name
+            rep_cursor = action_evt.cursor_pos
+
+            g_match = (rec_gesture == rep_gesture)
+            c_match = (rec_cursor == rep_cursor)
+
+            if g_match:
+                gesture_matches += 1
+            if c_match:
+                cursor_matches += 1
+
+            comparisons.append(
+                ReplayComparison(
+                    frame_id=packet.frame_id,
+                    recorded_gesture=rec_gesture,
+                    replayed_gesture=rep_gesture,
+                    recorded_cursor=rec_cursor,
+                    replayed_cursor=rep_cursor,
+                    gesture_matched=g_match,
+                    cursor_matched=c_match,
+                    action_event=action_evt,
+                )
+            )
+
+        total = len(frame_records)
+        g_rate = (gesture_matches / total) if total > 0 else 0.0
+        c_rate = (cursor_matches / total) if total > 0 else 0.0
+
+        # Deterministic match requires 100% agreement when running identical configuration
+        is_deterministic = (g_rate == 1.0 and c_rate == 1.0)
+
+        return ReplaySummary(
+            session_id=session_id,
+            total_frames=total,
+            frames_with_tracking=tracking_frames,
+            preset_used=self.config.preset,
+            gesture_match_count=gesture_matches,
+            gesture_match_rate=g_rate,
+            cursor_match_count=cursor_matches,
+            cursor_match_rate=c_rate,
+            is_deterministic=is_deterministic,
+            comparisons=comparisons,
+            recorded_preset=recorded_preset,
+            is_cross_preset_ablation=is_cross_preset,
+        )

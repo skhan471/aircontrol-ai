@@ -1,0 +1,233 @@
+"""Pydantic-based configuration management for AirControl AI."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Literal, Optional
+from pydantic import BaseModel, Field
+
+
+class CameraConfig(BaseModel):
+    """Camera acquisition settings."""
+    device_index: int = Field(default=0, ge=-1, description="Webcam device index (-1 for synthetic)")
+    width: int = Field(default=640, gt=0, description="Capture frame width")
+    height: int = Field(default=480, gt=0, description="Capture frame height")
+    target_fps: int = Field(default=30, gt=0, le=120, description="Target acquisition framerate")
+    backend: Literal["DSHOW", "MSMF", "DEFAULT"] = Field(
+        default="DSHOW", description="Capture backend API (DSHOW recommended for Windows)"
+    )
+    buffer_size: int = Field(default=1, ge=1, le=5, description="OpenCV internal buffer size")
+    exposure: Optional[float] = Field(default=None, description="Manual camera exposure setting (if supported)")
+
+
+class TrackingConfig(BaseModel):
+    """MediaPipe hand landmark tracking settings."""
+    max_num_hands: int = Field(default=1, ge=1, le=4, description="Maximum hands to track simultaneously")
+    min_detection_confidence: float = Field(
+        default=0.5, ge=0.0, le=1.0, description="Minimum confidence for hand detection"
+    )
+    min_tracking_confidence: float = Field(
+        default=0.5, ge=0.0, le=1.0, description="Minimum confidence for landmark tracking"
+    )
+    model_complexity: int = Field(default=1, ge=0, le=1, description="MediaPipe model complexity (0=Lite, 1=Full)")
+
+
+PresetName = Literal["m2_default", "baseline_raw", "m3_fixed", "m3_one_euro", "m3_pinch_aware"]
+
+
+class FilterConfig(BaseModel):
+    """Adaptive One Euro and Low-Pass smoothing filter settings."""
+    filter_type: Literal["none", "fixed", "one_euro"] = Field(
+        default="none", description="Filter algorithm: none (raw), fixed (low-pass), or one_euro (adaptive)"
+    )
+    fc_min: float = Field(default=1.0, gt=0.0, description="Minimum cutoff frequency at rest (Hz)")
+    beta: float = Field(default=0.005, ge=0.0, description="Speed sensitivity coefficient")
+    d_cutoff: float = Field(default=1.0, gt=0.0, description="Cutoff frequency for derivative calculation (Hz)")
+    pinch_stabilization: bool = Field(
+        default=False, description="Enable pinch-onset stabilization dampening"
+    )
+    max_gap_s: float = Field(
+        default=0.25, gt=0.0, description="Maximum timestamp gap before resetting filter state (seconds)"
+    )
+
+
+class IntentConfig(BaseModel):
+    """Legacy intent state machine and threshold parameters."""
+    press_threshold: float = Field(
+        default=0.08, gt=0.0, description="Normalized pinch distance threshold to trigger candidate click"
+    )
+    release_threshold: float = Field(
+        default=0.14, gt=0.0, description="Normalized pinch distance threshold to release click (hysteresis)"
+    )
+    dwell_time_ms: float = Field(
+        default=80.0, ge=0.0, description="Required pinch hold time before click dispatch (ms)"
+    )
+    cooldown_ms: float = Field(
+        default=150.0, ge=0.0, description="Post-click lockout time preventing double clicks (ms)"
+    )
+    drag_delay_ms: float = Field(
+        default=250.0, ge=0.0, description="Pinch dwell duration before transitioning to drag (ms)"
+    )
+
+
+class GestureConfig(BaseModel):
+    """Pinch and scroll gesture parameters including ablation preset flags."""
+    press_threshold: float = Field(default=0.28, gt=0.0, description="Normalized pinch press threshold")
+    release_threshold: float = Field(default=0.38, gt=0.0, description="Normalized pinch release threshold")
+    latch_enabled: bool = Field(default=True, description="Enable pinch-onset target latching")
+    latch_radius_px: int = Field(default=18, ge=0, description="Target latching deadzone radius in pixels")
+    latch_timeout_s: float = Field(default=0.20, ge=0.0, description="Target latching timeout in seconds")
+    hysteresis_enabled: bool = Field(default=True, description="Enable hysteresis band between press and release")
+    rearm_enabled: bool = Field(default=True, description="Require finger separation before next click")
+    scroll_threshold: float = Field(default=0.02, gt=0.0, description="Normalized vertical displacement threshold for scroll")
+
+
+class SafetyConfig(BaseModel):
+    """Safe startup, emergency stop, tracking grace, and auto-suspension settings."""
+    safe_startup: bool = Field(
+        default=True, description="Strictly disable desktop control at boot until user explicitly arms it"
+    )
+    auto_suspend_on_loss: bool = Field(
+        default=True, description="Automatically release buttons and suspend control when hand tracking is lost"
+    )
+    tracking_loss_grace_ms: float = Field(
+        default=150.0, ge=0.0, le=2000.0, description="Monotonic grace period before auto-suspension on tracking loss (ms)"
+    )
+    reacquisition_open_ms: float = Field(
+        default=300.0, ge=0.0, le=2000.0, description="Continuous open hand duration required to rearm clicks after suspension (ms)"
+    )
+    tracking_loss_frame_threshold: int = Field(
+        default=3, ge=1, le=30, description="Consecutive frames without hand (fallback metric)"
+    )
+    emergency_stop_hotkey: str = Field(
+        default="Ctrl+Alt+Shift+Q", description="Global emergency stop keyboard shortcut"
+    )
+
+
+class MappingConfig(BaseModel):
+    """Camera-to-screen coordinate mapping configuration."""
+    anchor: Literal["INDEX_MCP", "INDEX_TIP", "MIDDLE_MCP", "WRIST", "PALM_CENTROID"] = Field(
+        default="INDEX_MCP", description="Hand landmark anchor for cursor position"
+    )
+    active_margin_x: float = Field(default=0.15, ge=0.0, le=0.45, description="Horizontal active region margin")
+    active_margin_y: float = Field(default=0.15, ge=0.0, le=0.45, description="Vertical active region margin")
+    mirror_x: bool = Field(default=True, description="Mirror horizontal coordinate for natural interaction")
+    mirror_y: bool = Field(default=False, description="Mirror vertical coordinate")
+
+
+# Backwards compatibility alias
+SystemConfig = SafetyConfig
+
+
+class AppConfig(BaseModel):
+    """Master application configuration hierarchy with ablation preset support."""
+    preset: PresetName = Field(
+        default="m2_default", description="Active configuration preset"
+    )
+    camera: CameraConfig = Field(default_factory=CameraConfig)
+    tracking: TrackingConfig = Field(default_factory=TrackingConfig)
+    filters: FilterConfig = Field(default_factory=FilterConfig)
+    intent: IntentConfig = Field(default_factory=IntentConfig)
+    gesture: GestureConfig = Field(default_factory=GestureConfig)
+    safety: SafetyConfig = Field(default_factory=SafetyConfig)
+    mapping: MappingConfig = Field(default_factory=MappingConfig)
+
+    @classmethod
+    def from_preset(cls, preset_name: PresetName) -> AppConfig:
+        """Create a new validated AppConfig with the specified ablation preset applied."""
+        return cls().apply_preset(preset_name)
+
+    def apply_preset(self, preset_name: PresetName) -> AppConfig:
+        """Apply an ablation preset and return a newly validated AppConfig instance."""
+        data = self.model_dump()
+        data["preset"] = preset_name
+
+        if preset_name == "baseline_raw":
+            data["mapping"]["anchor"] = "INDEX_TIP"
+            data["gesture"]["latch_enabled"] = False
+            data["gesture"]["hysteresis_enabled"] = False
+            data["gesture"]["rearm_enabled"] = False
+            data["gesture"]["press_threshold"] = 0.28
+            data["gesture"]["release_threshold"] = 0.28  # Single threshold
+            data["intent"]["press_threshold"] = 0.28
+            data["intent"]["release_threshold"] = 0.28
+            data["filters"]["filter_type"] = "none"
+            data["filters"]["beta"] = 0.0
+            data["filters"]["pinch_stabilization"] = False
+        elif preset_name == "m2_default":
+            data["mapping"]["anchor"] = "INDEX_MCP"
+            data["gesture"]["latch_enabled"] = True
+            data["gesture"]["hysteresis_enabled"] = True
+            data["gesture"]["rearm_enabled"] = True
+            data["gesture"]["press_threshold"] = 0.28
+            data["gesture"]["release_threshold"] = 0.38
+            data["intent"]["press_threshold"] = 0.28
+            data["intent"]["release_threshold"] = 0.38
+            data["filters"]["filter_type"] = "none"
+            data["filters"]["beta"] = 0.005
+            data["filters"]["pinch_stabilization"] = False
+        elif preset_name == "m3_fixed":
+            # Fixed-cutoff low-pass smoothing (controlled comparison with m3_one_euro)
+            data["mapping"]["anchor"] = "INDEX_MCP"
+            data["gesture"]["latch_enabled"] = False
+            data["gesture"]["hysteresis_enabled"] = True
+            data["gesture"]["rearm_enabled"] = True
+            data["gesture"]["press_threshold"] = 0.28
+            data["gesture"]["release_threshold"] = 0.38
+            data["intent"]["press_threshold"] = 0.28
+            data["intent"]["release_threshold"] = 0.38
+            data["filters"]["filter_type"] = "fixed"
+            data["filters"]["fc_min"] = 1.5
+            data["filters"]["beta"] = 0.0
+            data["filters"]["d_cutoff"] = 1.0
+            data["filters"]["pinch_stabilization"] = False
+        elif preset_name == "m3_one_euro":
+            # Adaptive One Euro filtering without pinch-onset latching (isolates filter impact)
+            data["mapping"]["anchor"] = "INDEX_MCP"
+            data["gesture"]["latch_enabled"] = False
+            data["gesture"]["hysteresis_enabled"] = True
+            data["gesture"]["rearm_enabled"] = True
+            data["gesture"]["press_threshold"] = 0.28
+            data["gesture"]["release_threshold"] = 0.38
+            data["intent"]["press_threshold"] = 0.28
+            data["intent"]["release_threshold"] = 0.38
+            data["filters"]["filter_type"] = "one_euro"
+            data["filters"]["fc_min"] = 1.0
+            data["filters"]["beta"] = 0.005
+            data["filters"]["d_cutoff"] = 1.0
+            data["filters"]["pinch_stabilization"] = False
+        elif preset_name == "m3_pinch_aware":
+            # Adaptive One Euro filtering combined with pinch-aware stabilization and target latching
+            data["mapping"]["anchor"] = "INDEX_MCP"
+            data["gesture"]["latch_enabled"] = True
+            data["gesture"]["latch_radius_px"] = 18
+            data["gesture"]["latch_timeout_s"] = 0.20
+            data["gesture"]["hysteresis_enabled"] = True
+            data["gesture"]["rearm_enabled"] = True
+            data["gesture"]["press_threshold"] = 0.28
+            data["gesture"]["release_threshold"] = 0.38
+            data["intent"]["press_threshold"] = 0.28
+            data["intent"]["release_threshold"] = 0.38
+            data["filters"]["filter_type"] = "one_euro"
+            data["filters"]["fc_min"] = 1.0
+            data["filters"]["beta"] = 0.005
+            data["filters"]["d_cutoff"] = 1.0
+            data["filters"]["pinch_stabilization"] = True
+        else:
+            raise ValueError(f"Unknown preset name: {preset_name}")
+
+        return AppConfig.model_validate(data)
+
+    def save_json(self, path: Path) -> None:
+        """Serialize configuration to a JSON file."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(self.model_dump_json(indent=2), encoding="utf-8")
+
+    @classmethod
+    def load_json(cls, path: Path) -> AppConfig:
+        """Load and validate configuration from a JSON file."""
+        if not path.is_file():
+            return cls()
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return cls.model_validate(data)

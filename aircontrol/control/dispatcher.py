@@ -1,0 +1,240 @@
+"""Coordinates gesture recognition, coordinate mapping, safety gating, and OS action dispatching."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import time
+import math
+from typing import Optional, Tuple
+
+from aircontrol.control.backend import ActionBackend, MouseButton
+from aircontrol.control.coordinator import ControlCoordinator, StateTransitionEvent
+from aircontrol.control.filter import OneEuroFilter2D
+from aircontrol.control.mapping import CoordinateMapper
+from aircontrol.core.logger import get_logger
+from aircontrol.core.types import ControlState, LandmarkPacket
+from aircontrol.gestures.pinch import PinchDetector, PinchEvent
+from aircontrol.gestures.scroll import ScrollDetector, ScrollEvent
+
+logger = get_logger("control.dispatcher")
+
+
+@dataclass
+class ActionEvent:
+    """Telemetry record of actions evaluated and dispatched for each frame."""
+    frame_id: int
+    timestamp_ns: int
+    cursor_pos: Tuple[int, int]
+    raw_screen_pos: Tuple[int, int]
+    pinch_event: PinchEvent
+    pinch_distance: float
+    coordinate_representation: str
+    scroll_dy: int
+    control_state: ControlState
+    action_dispatched: bool
+    gesture_name: str
+    filtered_screen_pos: Tuple[int, int] = (0, 0)
+    filter_cutoff_hz: float = 0.0
+    filter_speed: float = 0.0
+
+
+class ActionDispatcher:
+    """Central action controller bridging vision landmark packets with OS input execution."""
+
+    def __init__(
+        self,
+        backend: ActionBackend,
+        coordinator: ControlCoordinator,
+        mapper: Optional[CoordinateMapper] = None,
+        pinch_detector: Optional[PinchDetector] = None,
+        scroll_detector: Optional[ScrollDetector] = None,
+        filter: Optional[OneEuroFilter2D] = None,
+        latch_enabled: bool = True,
+        latch_radius_px: int = 18,
+        latch_timeout_s: float = 0.20,
+    ) -> None:
+        self.backend = backend
+        self.coordinator = coordinator
+        self.mapper = mapper or CoordinateMapper(screen_size=backend.get_screen_size())
+        self.pinch_detector = pinch_detector or PinchDetector()
+        self.scroll_detector = scroll_detector or ScrollDetector()
+        self.filter = filter
+        self.latch_enabled = latch_enabled
+        self.latch_radius_px = latch_radius_px
+        self.latch_timeout_s = latch_timeout_s
+
+        self._latched_cursor_pos: Optional[Tuple[int, int]] = None
+        self._latched_time_ns: int = 0
+
+        # Subscribe to coordinator safety transitions to reset filter on suspension or disarm
+        self.coordinator.register_state_callback(self._on_safety_transition)
+
+    def _on_safety_transition(self, event: StateTransitionEvent) -> None:
+        """Reset latch and filter state on suspension, disarm, or emergency stop."""
+        if event.new_state != ControlState.ACTIVE_CONTROL:
+            self._latched_cursor_pos = None
+            if self.filter is not None:
+                self.filter.reset()
+
+    def process_frame(
+        self,
+        packet: LandmarkPacket,
+        timestamp_s: Optional[float] = None,
+    ) -> ActionEvent:
+        """Process a LandmarkPacket, update gestures, apply filtering, and dispatch OS actions."""
+        t_now = int(timestamp_s * 1e9) if timestamp_s is not None else time.perf_counter_ns()
+        t_sec = timestamp_s if timestamp_s is not None else (t_now / 1e9)
+        hand = packet.primary_hand
+
+        cursor_x, cursor_y = (0, 0)
+        raw_screen_x, raw_screen_y = (0, 0)
+        smooth_screen_x, smooth_screen_y = (0, 0)
+        fc_val = 0.0
+        speed_val = 0.0
+        pinch_event = PinchEvent.NONE
+        pinch_dist = 1.0
+        coord_rep = "pixel_2d"
+        scroll_dy = 0
+        dispatched = False
+        gesture_name = "NONE"
+
+        if hand is not None:
+            # 1. Map raw coordinates to screen pixels
+            raw_screen_x, raw_screen_y = self.mapper.map_to_screen(hand)
+
+            # 2. Update gestures (pass frame width & height for aspect-ratio invariant 2D fallback)
+            pinch_event, pinch_dist = self.pinch_detector.update(
+                hand,
+                image_width=packet.width,
+                image_height=packet.height,
+            )
+            coord_rep = self.pinch_detector.last_coordinate_representation
+            scroll_event = self.scroll_detector.update(hand)
+            scroll_dy = scroll_event.dy
+
+            # Update tracking safety state machine (open hand guard)
+            is_open = (pinch_dist > self.pinch_detector.press_threshold)
+            self.coordinator.update_tracking(has_hand=True, is_pinch_open=is_open, timestamp_s=t_sec)
+            current_state = self.coordinator.state
+
+            # 3. Apply adaptive One Euro / Low-Pass filtering
+            if self.filter is not None:
+                is_pinching = (
+                    pinch_event in (PinchEvent.PINCH_DOWN, PinchEvent.PINCH_HOLD)
+                    or pinch_dist < (self.pinch_detector.press_threshold * 1.25)
+                )
+                filt_x, filt_y = self.filter.filter(
+                    raw_screen_x,
+                    raw_screen_y,
+                    timestamp_s=t_sec,
+                    is_pinching=is_pinching,
+                )
+                smooth_screen_x = int(round(filt_x))
+                smooth_screen_y = int(round(filt_y))
+                fc_val = self.filter.last_cutoff_hz
+                speed_val = self.filter.last_speed
+            else:
+                smooth_screen_x = raw_screen_x
+                smooth_screen_y = raw_screen_y
+                fc_val = 0.0
+                speed_val = 0.0
+
+            # 4. Pinch-onset target latching (if enabled)
+            if self.latch_enabled:
+                if pinch_event == PinchEvent.PINCH_DOWN:
+                    self._latched_cursor_pos = (smooth_screen_x, smooth_screen_y)
+                    self._latched_time_ns = t_now
+                    cursor_x, cursor_y = self._latched_cursor_pos
+                elif pinch_event == PinchEvent.PINCH_HOLD and self._latched_cursor_pos is not None:
+                    lx, ly = self._latched_cursor_pos
+                    dist = math.hypot(smooth_screen_x - lx, smooth_screen_y - ly)
+                    dt = (t_now - self._latched_time_ns) / 1e9
+                    if dist <= self.latch_radius_px and dt <= self.latch_timeout_s:
+                        cursor_x, cursor_y = self._latched_cursor_pos
+                    else:
+                        # User moved outside deadzone or timeout expired -> deliberate drag
+                        self._latched_cursor_pos = None
+                        cursor_x, cursor_y = smooth_screen_x, smooth_screen_y
+                elif pinch_event == PinchEvent.PINCH_UP:
+                    if self._latched_cursor_pos is not None:
+                        cursor_x, cursor_y = self._latched_cursor_pos
+                    else:
+                        cursor_x, cursor_y = smooth_screen_x, smooth_screen_y
+                    self._latched_cursor_pos = None
+                elif pinch_event == PinchEvent.NONE:
+                    self._latched_cursor_pos = None
+                    cursor_x, cursor_y = smooth_screen_x, smooth_screen_y
+                else:
+                    cursor_x, cursor_y = smooth_screen_x, smooth_screen_y
+            else:
+                self._latched_cursor_pos = None
+                cursor_x, cursor_y = smooth_screen_x, smooth_screen_y
+
+            if scroll_event.has_scroll:
+                gesture_name = f"SCROLL_{'UP' if scroll_dy > 0 else 'DOWN'}"
+            elif pinch_event == PinchEvent.PINCH_DOWN:
+                gesture_name = "PINCH_CLICK"
+            elif pinch_event == PinchEvent.PINCH_HOLD:
+                gesture_name = "PINCH_LATCH" if self._latched_cursor_pos is not None else "PINCH_DRAG"
+            elif pinch_event == PinchEvent.PINCH_UP:
+                gesture_name = "PINCH_RELEASE"
+            else:
+                gesture_name = "HOVER"
+
+            # 5. Gated OS input dispatch (synchronized under coordinator lock to prevent stale post-E-stop actions)
+            with self.coordinator._lock:
+                current_state = self.coordinator.state
+                if current_state == ControlState.ACTIVE_CONTROL:
+                    if scroll_event.has_scroll:
+                        self.backend.scroll(dx=0, dy=scroll_dy)
+                        dispatched = True
+                    else:
+                        # Move cursor
+                        self.backend.move_cursor(cursor_x, cursor_y)
+                        dispatched = True
+
+                        # Handle discrete clicks and drags
+                        if pinch_event == PinchEvent.PINCH_DOWN:
+                            self.backend.mouse_down(MouseButton.LEFT)
+                        elif pinch_event == PinchEvent.PINCH_UP:
+                            self.backend.mouse_up(MouseButton.LEFT)
+        else:
+            # Tracking lost
+            self.coordinator.update_tracking(has_hand=False, timestamp_s=t_sec)
+            current_state = self.coordinator.state
+
+            if self.filter is not None:
+                self.filter.reset()
+
+            if self.coordinator.is_in_grace_period:
+                # Brief tracking loss within 150ms: preserve held-pinch state, suppress new movement/clicks/scroll
+                gesture_name = "TRACKING_GRACE"
+                dispatched = False
+            else:
+                # Grace period expired or control suspended: clear latch and release held buttons
+                self._latched_cursor_pos = None
+                pinch_evt, _ = self.pinch_detector.update(None)
+                self.scroll_detector.reset()
+                gesture_name = "NONE"
+                with self.coordinator._lock:
+                    current_state = self.coordinator.state
+                    if pinch_evt == PinchEvent.PINCH_UP and current_state == ControlState.ACTIVE_CONTROL:
+                        self.backend.mouse_up(MouseButton.LEFT)
+                        dispatched = True
+
+        return ActionEvent(
+            frame_id=packet.frame_id,
+            timestamp_ns=t_now,
+            cursor_pos=(cursor_x, cursor_y),
+            raw_screen_pos=(raw_screen_x, raw_screen_y),
+            pinch_event=pinch_event,
+            pinch_distance=pinch_dist,
+            coordinate_representation=coord_rep,
+            scroll_dy=scroll_dy,
+            control_state=current_state,
+            action_dispatched=dispatched,
+            gesture_name=gesture_name,
+            filtered_screen_pos=(smooth_screen_x, smooth_screen_y),
+            filter_cutoff_hz=fc_val,
+            filter_speed=speed_val,
+        )
