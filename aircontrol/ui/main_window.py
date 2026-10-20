@@ -47,6 +47,7 @@ from aircontrol.core.types import (
 from aircontrol.evaluation.tasks import InteractionTaskRunner
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent
 from aircontrol.gestures.scroll import ScrollDetector
+from aircontrol.intent.classifier import RuleBasedIntentClassifier
 from aircontrol.recording.session import SessionRecorder
 from aircontrol.ui.dashboard import MetricsDashboard
 from aircontrol.ui.viewport import VideoViewport
@@ -308,6 +309,12 @@ class MainWindow(QMainWindow):
                 max_gap_s=self.config.filters.max_gap_s,
             )
 
+        self.intent_classifier: Optional[RuleBasedIntentClassifier] = (
+            RuleBasedIntentClassifier(config=self.config.intent)
+            if self.config.intent.enabled
+            else None
+        )
+
         self.dispatcher = ActionDispatcher(
             backend=self.action_backend,
             coordinator=self.coordinator,
@@ -318,6 +325,7 @@ class MainWindow(QMainWindow):
             latch_enabled=self.config.gesture.latch_enabled,
             latch_radius_px=self.config.gesture.latch_radius_px,
             latch_timeout_s=self.config.gesture.latch_timeout_s,
+            intent_classifier=self.intent_classifier,
         )
         self.recorder = SessionRecorder(
             config=self.config,

@@ -36,7 +36,14 @@ class TrackingConfig(BaseModel):
     model_complexity: int = Field(default=1, ge=0, le=1, description="MediaPipe model complexity (0=Lite, 1=Full)")
 
 
-PresetName = Literal["m2_default", "baseline_raw", "m3_fixed", "m3_one_euro", "m3_pinch_aware"]
+PresetName = Literal[
+    "m2_default",
+    "baseline_raw",
+    "m3_fixed",
+    "m3_one_euro",
+    "m3_pinch_aware",
+    "m4_rule_intent",
+]
 
 
 class FilterConfig(BaseModel):
@@ -234,7 +241,7 @@ class AppConfig(BaseModel):
             data["filters"]["d_cutoff"] = 1.0
             data["filters"]["pinch_stabilization"] = False
         elif preset_name == "m3_pinch_aware":
-            # Adaptive One Euro filtering combined with pinch-aware stabilization and target latching
+            # Adaptive One Euro filtering combined with pinch-aware stabilization and target latching (FROZEN)
             data["mapping"]["anchor"] = "INDEX_MCP"
             data["gesture"]["latch_enabled"] = True
             data["gesture"]["latch_radius_px"] = 18
@@ -245,6 +252,25 @@ class AppConfig(BaseModel):
             data["gesture"]["release_threshold"] = 0.38
             data["intent"]["press_threshold"] = 0.28
             data["intent"]["release_threshold"] = 0.38
+            data["intent"]["enabled"] = False
+            data["filters"]["filter_type"] = "one_euro"
+            data["filters"]["fc_min"] = 1.0
+            data["filters"]["beta"] = 0.005
+            data["filters"]["d_cutoff"] = 1.0
+            data["filters"]["pinch_stabilization"] = True
+        elif preset_name == "m4_rule_intent":
+            # Milestone 4 Step 2: Frozen m3_pinch_aware foundation + deterministic rule-based intent recognition (observational)
+            data["mapping"]["anchor"] = "INDEX_MCP"
+            data["gesture"]["latch_enabled"] = True
+            data["gesture"]["latch_radius_px"] = 18
+            data["gesture"]["latch_timeout_s"] = 0.20
+            data["gesture"]["hysteresis_enabled"] = True
+            data["gesture"]["rearm_enabled"] = True
+            data["gesture"]["press_threshold"] = 0.28
+            data["gesture"]["release_threshold"] = 0.38
+            data["intent"]["press_threshold"] = 0.28
+            data["intent"]["release_threshold"] = 0.38
+            data["intent"]["enabled"] = True
             data["filters"]["filter_type"] = "one_euro"
             data["filters"]["fc_min"] = 1.0
             data["filters"]["beta"] = 0.005

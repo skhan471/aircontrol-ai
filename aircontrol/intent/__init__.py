@@ -1,5 +1,10 @@
 """Temporal intent feature extraction and rule-based intent classification package."""
 
+from aircontrol.intent.classifier import (
+    IntentDecision,
+    IntentState,
+    RuleBasedIntentClassifier,
+)
 from aircontrol.intent.features import (
     FEATURE_NAMES,
     TemporalIntentFeatureExtractor,
@@ -8,6 +13,9 @@ from aircontrol.intent.features import (
 
 __all__ = [
     "FEATURE_NAMES",
+    "IntentDecision",
+    "IntentState",
+    "RuleBasedIntentClassifier",
     "TemporalIntentFeatureExtractor",
     "TemporalIntentFeatures",
 ]

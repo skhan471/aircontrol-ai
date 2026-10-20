@@ -266,6 +266,12 @@ class SessionRecorder:
                 "cutoff_hz": round(action_event.filter_cutoff_hz, 2),
                 "speed_px_s": round(action_event.filter_speed, 1),
             },
+            "intent": {
+                "state": getattr(action_event, "intent_state", None),
+                "transition_reason": getattr(action_event, "intent_transition_reason", ""),
+                "decision_info": getattr(action_event, "intent_decision_info", None),
+            },
+            "dwell_progress": round(float(getattr(action_event, "dwell_progress", 0.0) or 0.0), 3),
             "action_dispatched": action_event.action_dispatched,
             "control_state": action_event.control_state.value,
             "frame_dropped": False,

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 import math
-from typing import Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from aircontrol.control.backend import ActionBackend, MouseButton
 from aircontrol.control.coordinator import ControlCoordinator, StateTransitionEvent
@@ -15,6 +15,7 @@ from aircontrol.core.logger import get_logger
 from aircontrol.core.types import ControlState, LandmarkPacket
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent
 from aircontrol.gestures.scroll import ScrollDetector, ScrollEvent
+from aircontrol.intent.classifier import RuleBasedIntentClassifier
 
 logger = get_logger("control.dispatcher")
 
@@ -36,6 +37,10 @@ class ActionEvent:
     filtered_screen_pos: Tuple[int, int] = (0, 0)
     filter_cutoff_hz: float = 0.0
     filter_speed: float = 0.0
+    intent_state: Optional[str] = None
+    intent_transition_reason: str = ""
+    intent_decision_info: Optional[Dict[str, Any]] = None
+    dwell_progress: float = 0.0
 
 
 class ActionDispatcher:
@@ -52,6 +57,7 @@ class ActionDispatcher:
         latch_enabled: bool = True,
         latch_radius_px: int = 18,
         latch_timeout_s: float = 0.20,
+        intent_classifier: Optional[RuleBasedIntentClassifier] = None,
     ) -> None:
         self.backend = backend
         self.coordinator = coordinator
@@ -62,19 +68,22 @@ class ActionDispatcher:
         self.latch_enabled = latch_enabled
         self.latch_radius_px = latch_radius_px
         self.latch_timeout_s = latch_timeout_s
+        self.intent_classifier = intent_classifier
 
         self._latched_cursor_pos: Optional[Tuple[int, int]] = None
         self._latched_time_ns: int = 0
 
-        # Subscribe to coordinator safety transitions to reset filter on suspension or disarm
+        # Subscribe to coordinator safety transitions to reset filter and intent state on suspension or disarm
         self.coordinator.register_state_callback(self._on_safety_transition)
 
     def _on_safety_transition(self, event: StateTransitionEvent) -> None:
-        """Reset latch and filter state on suspension, disarm, or emergency stop."""
+        """Reset latch, filter, and intent state on suspension, disarm, or emergency stop."""
         if event.new_state != ControlState.ACTIVE_CONTROL:
             self._latched_cursor_pos = None
             if self.filter is not None:
                 self.filter.reset()
+            if self.intent_classifier is not None:
+                self.intent_classifier.reset(reason="safety_suspension_reset")
 
     def process_frame(
         self,
@@ -97,6 +106,9 @@ class ActionDispatcher:
         scroll_dy = 0
         dispatched = False
         gesture_name = "NONE"
+        intent_state_str: Optional[str] = None
+        intent_reason_str: str = ""
+        intent_info_dict: Optional[Dict[str, Any]] = None
 
         if hand is not None:
             # 1. Map raw coordinates to screen pixels
@@ -170,6 +182,20 @@ class ActionDispatcher:
                 self._latched_cursor_pos = None
                 cursor_x, cursor_y = smooth_screen_x, smooth_screen_y
 
+            # 4b. Evaluate rule-based temporal intent recognition (observational in m4_rule_intent)
+            if self.intent_classifier is not None:
+                intent_decision = self.intent_classifier.update(
+                    timestamp_s=t_sec,
+                    cursor_pos=(float(smooth_screen_x), float(smooth_screen_y)),
+                    pinch_distance=pinch_dist,
+                    pinch_event=pinch_event,
+                    has_scroll=scroll_event.has_scroll,
+                    has_hand=True,
+                )
+                intent_state_str = intent_decision.state.value
+                intent_reason_str = intent_decision.transition_reason
+                intent_info_dict = intent_decision.decision_info
+
             if scroll_event.has_scroll:
                 gesture_name = f"SCROLL_{'UP' if scroll_dy > 0 else 'DOWN'}"
             elif pinch_event == PinchEvent.PINCH_DOWN:
@@ -211,6 +237,16 @@ class ActionDispatcher:
             if self.filter is not None:
                 self.filter.reset()
 
+            if self.intent_classifier is not None:
+                intent_decision = self.intent_classifier.update(
+                    timestamp_s=t_sec,
+                    cursor_pos=None,
+                    has_hand=False,
+                )
+                intent_state_str = intent_decision.state.value
+                intent_reason_str = intent_decision.transition_reason
+                intent_info_dict = intent_decision.decision_info
+
             if self.coordinator.is_in_grace_period:
                 # Brief tracking loss within 150ms: preserve held-pinch state, suppress new movement/clicks/scroll
                 gesture_name = "TRACKING_GRACE"
@@ -245,4 +281,7 @@ class ActionDispatcher:
             filtered_screen_pos=(smooth_screen_x, smooth_screen_y),
             filter_cutoff_hz=fc_val,
             filter_speed=speed_val,
+            intent_state=intent_state_str,
+            intent_transition_reason=intent_reason_str,
+            intent_decision_info=intent_info_dict,
         )

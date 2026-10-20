@@ -25,6 +25,7 @@ from aircontrol.core.types import (
 )
 from aircontrol.gestures.pinch import PinchDetector
 from aircontrol.gestures.scroll import ScrollDetector
+from aircontrol.intent.classifier import RuleBasedIntentClassifier
 from aircontrol.recording.session import SessionRecorder
 
 logger = get_logger("recording.replay")
@@ -41,6 +42,9 @@ class ReplayComparison:
     gesture_matched: bool
     cursor_matched: bool
     action_event: ActionEvent
+    recorded_intent: Optional[str] = None
+    replayed_intent: Optional[str] = None
+    intent_matched: bool = True
 
 
 @dataclass
@@ -58,6 +62,8 @@ class ReplaySummary:
     comparisons: List[ReplayComparison]
     recorded_preset: str = "m2_default"
     is_cross_preset_ablation: bool = False
+    intent_match_count: int = 0
+    intent_match_rate: float = 1.0
 
 
 class DeterministicReplayer:
@@ -212,6 +218,10 @@ class DeterministicReplayer:
                 max_gap_s=self.config.filters.max_gap_s,
             )
 
+        intent_inst: Optional[RuleBasedIntentClassifier] = None
+        if self.config.intent.enabled:
+            intent_inst = RuleBasedIntentClassifier(config=self.config.intent)
+
         dispatcher = ActionDispatcher(
             backend=backend,
             coordinator=coordinator,
@@ -222,11 +232,13 @@ class DeterministicReplayer:
             latch_enabled=self.config.gesture.latch_enabled,
             latch_radius_px=self.config.gesture.latch_radius_px,
             latch_timeout_s=self.config.gesture.latch_timeout_s,
+            intent_classifier=intent_inst,
         )
 
         comparisons: List[ReplayComparison] = []
         gesture_matches = 0
         cursor_matches = 0
+        intent_matches = 0
         tracking_frames = 0
 
         for frame_rec in frame_records:
@@ -263,16 +275,21 @@ class DeterministicReplayer:
 
             rec_gesture = frame_rec.get("gesture", "NONE")
             rec_cursor = tuple(frame_rec.get("cursor_screen", [0, 0]))
+            rec_intent = (frame_rec.get("intent") or {}).get("state")
             rep_gesture = action_evt.gesture_name
             rep_cursor = action_evt.cursor_pos
+            rep_intent = action_evt.intent_state
 
             g_match = (rec_gesture == rep_gesture)
             c_match = (rec_cursor == rep_cursor)
+            i_match = (rec_intent == rep_intent) if rec_intent is not None else True
 
             if g_match:
                 gesture_matches += 1
             if c_match:
                 cursor_matches += 1
+            if i_match:
+                intent_matches += 1
 
             comparisons.append(
                 ReplayComparison(
@@ -284,15 +301,19 @@ class DeterministicReplayer:
                     gesture_matched=g_match,
                     cursor_matched=c_match,
                     action_event=action_evt,
+                    recorded_intent=rec_intent,
+                    replayed_intent=rep_intent,
+                    intent_matched=i_match,
                 )
             )
 
         total = len(frame_records)
         g_rate = (gesture_matches / total) if total > 0 else 0.0
         c_rate = (cursor_matches / total) if total > 0 else 0.0
+        i_rate = (intent_matches / total) if total > 0 else 1.0
 
         # Deterministic match requires 100% agreement when running identical configuration
-        is_deterministic = (g_rate == 1.0 and c_rate == 1.0)
+        is_deterministic = (g_rate == 1.0 and c_rate == 1.0 and i_rate == 1.0)
 
         return ReplaySummary(
             session_id=session_id,
@@ -307,4 +328,6 @@ class DeterministicReplayer:
             comparisons=comparisons,
             recorded_preset=recorded_preset,
             is_cross_preset_ablation=is_cross_preset,
+            intent_match_count=intent_matches,
+            intent_match_rate=i_rate,
         )

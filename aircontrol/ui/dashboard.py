@@ -152,6 +152,10 @@ class MetricsDashboard(QWidget):
         self.filter_status_label.setStyleSheet("color: #b0bec5; font-size: 12px;")
         g_layout.addWidget(self.filter_status_label)
 
+        self.intent_status_label = QLabel("Intent: --")
+        self.intent_status_label.setStyleSheet("color: #ce93d8; font-size: 12px; font-weight: bold;")
+        g_layout.addWidget(self.intent_status_label)
+
         self.dispatch_status_label = QLabel("Dispatch: DISABLED (Preview Only)")
         self.dispatch_status_label.setStyleSheet("color: #888899; font-size: 12px; font-weight: bold;")
         g_layout.addWidget(self.dispatch_status_label)
@@ -239,8 +243,19 @@ class MetricsDashboard(QWidget):
                 self.filter_status_label.setText(f"Filter: fc={fc:.2f} Hz | Speed: {spd:.0f} px/s")
             else:
                 self.filter_status_label.setText(f"Filter: {preset_name or 'Raw (Unfiltered)'}")
+            intent_st = getattr(action_event, "intent_state", None)
+            dwell_prog = float(getattr(action_event, "dwell_progress", 0.0) or 0.0)
+            if intent_st and dwell_prog > 0.0:
+                self.intent_status_label.setText(f"Intent: {intent_st} | Dwell: {dwell_prog*100:.0f}%")
+            elif intent_st:
+                self.intent_status_label.setText(f"Intent: {intent_st}")
+            elif dwell_prog > 0.0:
+                self.intent_status_label.setText(f"Dwell Progress: {dwell_prog*100:.0f}%")
+            else:
+                self.intent_status_label.setText("Intent: --")
         else:
             self.gesture_label.setText("Gesture: NONE")
             self.cursor_label.setText("Cursor: (0, 0)")
             self.pinch_label.setText("Pinch Distance: --")
             self.filter_status_label.setText(f"Filter: {preset_name or 'Inactive'}")
+            self.intent_status_label.setText("Intent: --")
