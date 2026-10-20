@@ -70,6 +70,11 @@ class ControlCoordinator:
         self._loss_start_time: Optional[float] = None
         self._reacquisition_start_time: Optional[float] = None
         self._in_grace_period: bool = False
+        self._missing_frame_count: int = 0
+        self._last_tracking_timestamp_s: Optional[float] = None
+        self._safety_epoch: int = 0
+        self.last_state_transition_latency_ms: float = 0.0
+        self.last_button_release_latency_ms: float = 0.0
 
         logger.info(
             f"ControlCoordinator initialized with safe state: {self._state.value} "
@@ -82,10 +87,44 @@ class ControlCoordinator:
             return self._state
 
     @property
+    def safety_epoch(self) -> int:
+        """Monotonic counter incremented whenever active control is revoked."""
+        with self._lock:
+            return self._safety_epoch
+
+    @property
+    def missing_frame_count(self) -> int:
+        """Consecutive frames without a valid hand detected during active control."""
+        with self._lock:
+            return self._missing_frame_count
+
+    @property
     def is_in_grace_period(self) -> bool:
         """True if tracking is currently missing but within the 150ms grace threshold."""
         with self._lock:
             return self._in_grace_period and self._state == ControlState.ACTIVE_CONTROL
+
+    def try_admit_dispatch(self, allow_grace_release: bool = False) -> tuple[bool, int, ControlState]:
+        """Atomically check whether OS action dispatch is admitted without holding lock during OS I/O."""
+        with self._lock:
+            admitted = (
+                self._state == ControlState.ACTIVE_CONTROL
+                and (allow_grace_release or not self._in_grace_period)
+            )
+            return admitted, self._safety_epoch, self._state
+
+    def is_epoch_valid(self, admitted_epoch: int) -> bool:
+        """Check whether the given dispatch epoch is still valid and in ACTIVE_CONTROL."""
+        with self._lock:
+            return self._state == ControlState.ACTIVE_CONTROL and self._safety_epoch == admitted_epoch
+
+    def finalize_dispatch(self, admitted_epoch: int) -> bool:
+        """Verify safety epoch after an in-flight backend call; if revoked during flight, force release_all()."""
+        with self._lock:
+            valid = (self._state == ControlState.ACTIVE_CONTROL and self._safety_epoch == admitted_epoch)
+        if not valid:
+            self.backend.release_all()
+        return valid
 
     def register_state_callback(self, callback: Callable[[StateTransitionEvent], None]) -> None:
         """Register a callback invoked whenever a safety state transition occurs."""
@@ -94,6 +133,8 @@ class ControlCoordinator:
 
     def _set_state(self, new_state: ControlState, trigger: str, reason: str = "") -> Optional[StateTransitionEvent]:
         with self._lock:
+            if new_state != ControlState.ACTIVE_CONTROL:
+                self._safety_epoch += 1
             if self._state == new_state:
                 return None
             old_state = self._state
@@ -126,28 +167,39 @@ class ControlCoordinator:
             if self._state == ControlState.EMERGENCY_STOP:
                 logger.warning("Cannot arm control while in EMERGENCY_STOP state. Reset required first.")
                 return False
+            self._loss_start_time = None
+            self._reacquisition_start_time = None
+            self._missing_frame_count = 0
 
-        self._loss_start_time = None
-        self._reacquisition_start_time = None
         self._set_state(ControlState.ACTIVE_CONTROL, trigger=trigger, reason=reason)
         return True
 
     def disarm_control(self, trigger: str = "ui_disarm_button", reason: str = "explicit_user_disarm") -> None:
         """Transition to safe DISABLED state, immediately releasing all buttons."""
+        t0_ns = time.perf_counter_ns()
         with self._lock:
             self._loss_start_time = None
             self._reacquisition_start_time = None
+            self._missing_frame_count = 0
             self._set_state(ControlState.DISABLED, trigger=trigger, reason=reason)
-            self.backend.release_all()
+            self.last_state_transition_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
+        self.backend.release_all()
+        with self._lock:
+            self.last_button_release_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
 
     def emergency_stop(self, trigger: str = "user_initiated", reason: str = "emergency_stop") -> None:
-        """Trigger global emergency stop: releases all buttons immediately and latches state."""
+        """Trigger global emergency stop: latches state immediately, then releases all buttons."""
+        t0_ns = time.perf_counter_ns()
         logger.warning(f"EMERGENCY STOP TRIGGERED (trigger={trigger}, reason={reason})")
         with self._lock:
             self._loss_start_time = None
             self._reacquisition_start_time = None
+            self._missing_frame_count = 0
             self._set_state(ControlState.EMERGENCY_STOP, trigger=trigger, reason=reason)
-            self.backend.release_all()
+            self.last_state_transition_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
+        self.backend.release_all()
+        with self._lock:
+            self.last_button_release_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
 
     def reset_emergency_stop(self, trigger: str = "user_reset", reason: str = "reset_requested") -> bool:
         """Reset emergency stop back to safe DISABLED state."""
@@ -161,20 +213,30 @@ class ControlCoordinator:
 
     def handle_pipeline_exception(self, exc: Exception, trigger: str = "pipeline_exception") -> None:
         """Handle unhandled inference/capture exception by releasing buttons and suspending control."""
+        t0_ns = time.perf_counter_ns()
         logger.error(f"Pipeline exception encountered: {exc}. Immediately suspending control.")
         with self._lock:
             self._loss_start_time = None
             self._reacquisition_start_time = None
+            self._missing_frame_count = 0
             self._set_state(ControlState.SUSPENDED, trigger=trigger, reason=str(exc))
-            self.backend.release_all()
+            self.last_state_transition_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
+        self.backend.release_all()
+        with self._lock:
+            self.last_button_release_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
 
     def handle_tracking_loss(self, trigger: str = "tracking_loss", reason: str = "tracking_lost") -> None:
         """Immediately suspend control and release buttons on tracking loss."""
+        t0_ns = time.perf_counter_ns()
         with self._lock:
             self._loss_start_time = None
             self._reacquisition_start_time = None
+            self._missing_frame_count = 0
             self._set_state(ControlState.SUSPENDED, trigger=trigger, reason=reason)
-            self.backend.release_all()
+            self.last_state_transition_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
+        self.backend.release_all()
+        with self._lock:
+            self.last_button_release_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
 
     def handle_tracking_restored(self, trigger: str = "tracking_restored", reason: str = "tracking_recovered") -> None:
         """Immediately restore active control from suspension."""
@@ -183,6 +245,7 @@ class ControlCoordinator:
                 return
             self._loss_start_time = None
             self._reacquisition_start_time = None
+            self._missing_frame_count = 0
 
         self._set_state(ControlState.ACTIVE_CONTROL, trigger=trigger, reason=reason)
 
@@ -202,22 +265,35 @@ class ControlCoordinator:
         now = timestamp_s if timestamp_s is not None else time.perf_counter()
 
         with self._lock:
+            if (
+                timestamp_s is not None
+                and self._loss_start_time is not None
+                and timestamp_s <= self._loss_start_time
+            ):
+                # Stale/out-of-order frame from at or before tracking-loss onset must not reset grace timer
+                return None
+            if timestamp_s is not None:
+                self._last_tracking_timestamp_s = now
             current_state = self._state
 
         if current_state == ControlState.EMERGENCY_STOP or current_state == ControlState.DISABLED:
             # Latched or disabled states ignore tracking fluctuations
-            self._loss_start_time = None
-            self._reacquisition_start_time = None
+            with self._lock:
+                self._loss_start_time = None
+                self._reacquisition_start_time = None
+                self._missing_frame_count = 0
             return None
 
         if has_hand:
             # Tracking is present
-            if self._loss_start_time is not None:
-                # Recovered from brief dropout
-                loss_duration_ms = (now - self._loss_start_time) * 1000.0
-                self._loss_start_time = None
-                self._in_grace_period = False
-                logger.debug(f"Tracking restored within grace period ({loss_duration_ms:.1f}ms < 150ms)")
+            with self._lock:
+                self._missing_frame_count = 0
+                if self._loss_start_time is not None:
+                    # Recovered from brief dropout
+                    loss_duration_ms = (now - self._loss_start_time) * 1000.0
+                    self._loss_start_time = None
+                    self._in_grace_period = False
+                    logger.debug(f"Tracking restored within grace period ({loss_duration_ms:.1f}ms < 150ms)")
 
             if current_state == ControlState.SUSPENDED:
                 # Reacquisition guard: require continuous open-hand for 300ms before restoring control
@@ -238,27 +314,33 @@ class ControlCoordinator:
             return None
         else:
             # Tracking is absent
-            self._reacquisition_start_time = None
+            with self._lock:
+                self._reacquisition_start_time = None
 
             if current_state == ControlState.ACTIVE_CONTROL:
-                if self._loss_start_time is None:
-                    # Onset of tracking loss
-                    self._loss_start_time = now
-                    if self.grace_period_s > 0:
-                        self._in_grace_period = True
-                        return None
+                with self._lock:
+                    self._missing_frame_count += 1
+                    if self._loss_start_time is None:
+                        # Onset of tracking loss
+                        self._loss_start_time = now
+                        if self.grace_period_s > 0:
+                            self._in_grace_period = True
+                            return None
 
-                elapsed = now - self._loss_start_time
-                if elapsed >= self.grace_period_s:
-                    # Grace period exceeded: auto-suspend and release all held buttons
-                    self._loss_start_time = None
-                    self._in_grace_period = False
+                    elapsed = now - self._loss_start_time
+                    if elapsed >= self.grace_period_s:
+                        # Authoritative 150ms monotonic safety deadline exceeded (frame count never extends deadline)
+                        self._loss_start_time = None
+                        self._in_grace_period = False
+                        ev = self._set_state(
+                            ControlState.SUSPENDED,
+                            trigger="tracking_loss",
+                            reason=f"tracking lost for {elapsed*1000:.1f}ms >= {self.grace_period_s*1000:.0f}ms",
+                        )
+                    else:
+                        self._in_grace_period = True
+                        ev = None
+                if ev is not None:
                     self.backend.release_all()
-                    return self._set_state(
-                        ControlState.SUSPENDED,
-                        trigger="tracking_loss",
-                        reason=f"tracking lost for {elapsed*1000:.1f}ms >= {self.grace_period_s*1000:.0f}ms",
-                    )
-                else:
-                    self._in_grace_period = True
+                return ev
             return None

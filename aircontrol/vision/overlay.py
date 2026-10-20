@@ -135,6 +135,8 @@ def draw_telemetry_hud(
     action_event: Optional[Any] = None,
     preset_name: Optional[str] = None,
     debug_mode: bool = False,
+    low_fps_threshold: float = 20.0,
+    task_overlay: Optional[dict] = None,
 ) -> np.ndarray:
     """Render semi-transparent telemetry overlay displaying FPS, latencies, gestures, filter info, and safety status."""
     canvas = image.copy()
@@ -142,11 +144,17 @@ def draw_telemetry_hud(
 
     # HUD Box dimensions
     has_action = action_event is not None
+    intent_str = getattr(action_event, "intent_state", None) if has_action else None
+    dwell_prog = float(getattr(action_event, "dwell_progress", 0.0) or 0.0) if has_action else 0.0
     box_w = 310
     base_h = 152 if has_action else 130
     if preset_name:
         base_h += 18
     if has_action and getattr(action_event, "filter_cutoff_hz", 0.0) > 0.0:
+        base_h += 18
+    if intent_str:
+        base_h += 18
+    if dwell_prog > 0.0:
         base_h += 18
     if debug_mode and has_action:
         base_h += 18
@@ -209,6 +217,10 @@ def draw_telemetry_hud(
     ])
     if has_action:
         lines.append(f"Gesture: {action_event.gesture_name} (d={action_event.pinch_distance:.2f})")
+        if intent_str:
+            lines.append(f"Intent: {intent_str}")
+        if dwell_prog > 0.0:
+            lines.append(f"Dwell Progress: {dwell_prog * 100.0:4.0f}%")
         fc = getattr(action_event, "filter_cutoff_hz", 0.0)
         spd = getattr(action_event, "filter_speed", 0.0)
         if fc > 0.0:
@@ -240,6 +252,56 @@ def draw_telemetry_hud(
             cv2.LINE_AA,
         )
 
+    # Circular dwell progress indicator around hand anchor / cursor preview
+    if dwell_prog > 0.0:
+        cx_arc, cy_arc = w // 2, h // 2
+        if packet is not None and packet.primary_hand is not None:
+            anchor_lm = packet.primary_hand.index_mcp
+            cx_arc, cy_arc = anchor_lm.point2d.to_pixel(w, h)
+        elif has_action:
+            cur_x, cur_y = getattr(action_event, "cursor_pos", (0, 0))
+            cx_arc = int(np.clip((cur_x / 1920.0) * w, 24, w - 24))
+            cy_arc = int(np.clip((cur_y / 1080.0) * h, 24, h - 24))
+        end_angle = int(round(min(1.0, max(0.0, dwell_prog)) * 360.0))
+        cv2.circle(canvas, (cx_arc, cy_arc), 22, (80, 80, 95), 2, cv2.LINE_AA)
+        cv2.ellipse(
+            canvas,
+            (cx_arc, cy_arc),
+            (22, 22),
+            -90,
+            0,
+            end_angle,
+            (0, 230, 120),
+            3,
+            cv2.LINE_AA,
+        )
+
+    # Task overlay target and banner when --task-mode is active
+    if task_overlay is not None:
+        t_pos = task_overlay.get("target_pos", (960, 540))
+        t_width = float(task_overlay.get("target_width_px", 48.0))
+        scr_w, scr_h = task_overlay.get("screen_size", (1920, 1080))
+        tx_px = int(np.clip((t_pos[0] / max(1, scr_w)) * w, 16, w - 16))
+        ty_px = int(np.clip((t_pos[1] / max(1, scr_h)) * h, 16, h - 16))
+        r_px = max(6, int(round((t_width / max(1, scr_w)) * w * 0.5)))
+        cv2.circle(canvas, (tx_px, ty_px), r_px, (0, 215, 255), 2, cv2.LINE_AA)
+        cv2.line(canvas, (tx_px - 6, ty_px), (tx_px + 6, ty_px), (0, 215, 255), 1, cv2.LINE_AA)
+        cv2.line(canvas, (tx_px, ty_px - 6), (tx_px, ty_px + 6), (0, 215, 255), 1, cv2.LINE_AA)
+        task_label = (
+            f"TASK: {task_overlay.get('task_name')} [{task_overlay.get('trial_progress')}] "
+            f"({task_overlay.get('remaining_s', 0.0):.1f}s)"
+        )
+        cv2.putText(
+            canvas,
+            task_label,
+            (w - 310, h - 20),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.44,
+            (0, 215, 255),
+            1,
+            cv2.LINE_AA,
+        )
+
     # Prominent header banner during emergency stop
     if control_state == ControlState.EMERGENCY_STOP:
         estop_banner = "EMERGENCY STOP ENGAGED -- DESKTOP ACTIONS BLOCKED"
@@ -248,6 +310,15 @@ def draw_telemetry_hud(
         ey = 30
         cv2.rectangle(canvas, (ex - 8, ey - 20), (ex + t_sz[0] + 8, ey + 8), (0, 0, 160), -1)
         cv2.putText(canvas, estop_banner, (ex, ey), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2, cv2.LINE_AA)
+
+    # Low camera FPS warning banner (Step 0.5)
+    if metrics is not None and 0.0 < fps < low_fps_threshold:
+        fps_warn = f"LOW CAMERA FPS WARNING: {fps:.1f} FPS (< {low_fps_threshold:.0f} FPS)"
+        fw_sz = cv2.getTextSize(fps_warn, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)[0]
+        fx = max(12, w - fw_sz[0] - 18)
+        fy = 62 if control_state == ControlState.EMERGENCY_STOP else 28
+        cv2.rectangle(canvas, (fx - 6, fy - 16), (fx + fw_sz[0] + 6, fy + 6), (0, 90, 200), -1)
+        cv2.putText(canvas, fps_warn, (fx, fy), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
 
     # Hand presence banner if no hand detected
     if packet is not None and not packet.has_hand:

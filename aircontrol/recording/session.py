@@ -170,8 +170,14 @@ class SessionRecorder:
         except Exception as e:
             logger.error(f"Error in asynchronous session writer thread: {e}")
 
-    def record_frame(self, packet: LandmarkPacket, action_event: ActionEvent) -> None:
-        """Append a structured frame record containing landmarks, gestures, filter state, and actions."""
+    def record_frame(
+        self,
+        packet: LandmarkPacket,
+        action_event: ActionEvent,
+        loop_ms: Optional[float] = None,
+        task_info: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Append a structured frame record containing landmarks, gestures, filter state, latencies, and actions."""
         hand = packet.primary_hand
         landmarks_2d = None
         landmarks_world = None
@@ -204,7 +210,22 @@ class SessionRecorder:
                     for w in hand.world_landmarks
                 ]
 
-        record = {
+        capture_ms = round((packet.t_capture_end_ns - packet.t_capture_start_ns) / 1_000_000.0, 3)
+        queue_wait_ms = round((packet.t_infer_start_ns - packet.t_capture_end_ns) / 1_000_000.0, 3)
+        infer_ms = round((packet.t_infer_end_ns - packet.t_infer_start_ns) / 1_000_000.0, 3)
+        dispatch_ms = (
+            round((action_event.timestamp_ns - packet.t_infer_end_ns) / 1_000_000.0, 3)
+            if action_event.timestamp_ns >= packet.t_infer_end_ns
+            else 0.0
+        )
+        pipeline_ms = (
+            round((action_event.timestamp_ns - packet.t_capture_end_ns) / 1_000_000.0, 3)
+            if action_event.timestamp_ns >= packet.t_capture_end_ns
+            else round(packet.software_pipeline_latency_ms, 3)
+        )
+        effective_loop_ms = round(float(loop_ms), 3) if loop_ms is not None else pipeline_ms
+
+        record: Dict[str, Any] = {
             "type": "frame",
             "frame_id": packet.frame_id,
             "timestamps": {
@@ -213,6 +234,15 @@ class SessionRecorder:
                 "infer_start_ns": packet.t_infer_start_ns,
                 "infer_end_ns": packet.t_infer_end_ns,
                 "dispatch_end_ns": action_event.timestamp_ns,
+            },
+            "latency_ms": {
+                "capture_ms": capture_ms,
+                "queue_wait_ms": queue_wait_ms,
+                "queue_ms": queue_wait_ms,
+                "infer_ms": infer_ms,
+                "dispatch_ms": dispatch_ms,
+                "pipeline_ms": pipeline_ms,
+                "loop_ms": effective_loop_ms,
             },
             "has_tracking": packet.has_hand,
             "handedness": handedness,
@@ -240,8 +270,41 @@ class SessionRecorder:
             "control_state": action_event.control_state.value,
             "frame_dropped": False,
         }
+        if task_info is not None:
+            record["task_info"] = task_info
 
         self._enqueue_record(record, immediate_flush=False)
+
+    def record_task_event(self, event_dict: Dict[str, Any]) -> None:
+        """Append a labelled ground-truth task/trial event and flush immediately."""
+        record = {
+            "type": "task_event",
+            "timestamp_ns": event_dict.get("timestamp_ns", time.perf_counter_ns()),
+            **event_dict,
+        }
+        self._enqueue_record(record, immediate_flush=True)
+
+    def update_camera_metadata(
+        self,
+        actual_fps: Optional[float] = None,
+        actual_fourcc: Optional[str] = None,
+        camera_resolution: Optional[Tuple[int, int]] = None,
+    ) -> None:
+        """Update negotiated camera hardware properties and record a metadata event."""
+        if actual_fps is not None and actual_fps > 0:
+            self.actual_fps = float(actual_fps)
+        if actual_fourcc:
+            self.actual_fourcc = str(actual_fourcc)
+        if camera_resolution is not None:
+            self.camera_resolution = tuple(camera_resolution)
+        record = {
+            "type": "camera_metadata",
+            "timestamp_ns": time.perf_counter_ns(),
+            "actual_fps": self.actual_fps,
+            "actual_fourcc": self.actual_fourcc,
+            "camera_resolution": list(self.camera_resolution),
+        }
+        self._enqueue_record(record, immediate_flush=True)
 
     def record_state_transition(self, event: StateTransitionEvent) -> None:
         """Append a safety state transition event and flush immediately."""

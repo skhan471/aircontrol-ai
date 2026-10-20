@@ -384,6 +384,52 @@ def benchmark_synthetic_pinch_latching(
 # PHYSICAL SESSION PLAYBACK COMPARISON
 # ---------------------------------------------------------------------------
 
+def extract_hold_still_mask(
+    frame_records: List[Dict[str, Any]],
+    events: List[Dict[str, Any]],
+) -> np.ndarray:
+    """Extract boolean frame mask for explicitly labelled HOLD_STILL trials.
+
+    Does NOT use raw speed thresholds. Relies exclusively on human-task protocol
+    ground-truth annotations (frame 'task_info' or 'task_event' trial intervals).
+    """
+    n = len(frame_records)
+    mask = np.zeros(n, dtype=bool)
+    if n == 0:
+        return mask
+
+    # Collect explicit HOLD_STILL intervals from task_event records if present
+    intervals: List[Tuple[float, float]] = []
+    open_start: Optional[float] = None
+    for ev in events:
+        if ev.get("type") == "task_event" and ev.get("task_name") == "HOLD_STILL":
+            sub = ev.get("event_subtype")
+            ts_s = ev.get("timestamp_s")
+            if ts_s is None and ev.get("timestamp_ns"):
+                ts_s = float(ev["timestamp_ns"]) / 1e9
+            if sub == "trial_start" and ts_s is not None:
+                open_start = float(ts_s)
+            elif sub == "trial_end" and ts_s is not None and open_start is not None:
+                intervals.append((open_start, float(ts_s)))
+                open_start = None
+
+    for idx, f_rec in enumerate(frame_records):
+        t_info = f_rec.get("task_info")
+        if isinstance(t_info, dict) and t_info.get("task_name") == "HOLD_STILL":
+            mask[idx] = True
+            continue
+        if intervals:
+            ts_dict = f_rec.get("timestamps", {})
+            f_ts_ns = ts_dict.get("dispatch_end_ns") or ts_dict.get("capture_end_ns") or 0
+            f_ts_s = (f_ts_ns / 1e9) if f_ts_ns > 0 else 0.0
+            for t0, t1 in intervals:
+                if t0 <= f_ts_s <= t1:
+                    mask[idx] = True
+                    break
+
+    return mask
+
+
 def benchmark_physical_session(
     session_path: Path,
 ) -> Dict[str, Dict[str, Any]]:
@@ -485,18 +531,18 @@ def benchmark_physical_session(
             "pinch_events": pinch_events,
         }
 
-    # Build common reference masks from m2_default raw INDEX_MCP stream so all presets are evaluated on identical frames
-    ref_raw = preset_traces["m2_default"]["raw"]
+    # Build common reference masks so all presets are evaluated on identical frames.
+    # Step 0.6: Primary stationary jitter is calculated ONLY from explicitly labelled HOLD_STILL trials,
+    # never from raw-speed-threshold heuristics.
     ref_tracked = preset_traces["m2_default"]["tracked"]
     both_tracked = ref_tracked[:-1] & ref_tracked[1:]
-    raw_step_diffs = np.linalg.norm(np.diff(ref_raw, axis=0), axis=1)
-
-    # Sustained stationary mask: >= 5 consecutive tracked frames with raw step displacement < 10 px/frame
-    raw_quiet = both_tracked & (raw_step_diffs < 10.0)
-    common_still_mask = np.zeros_like(raw_quiet, dtype=bool)
-    for idx in range(4, len(raw_quiet)):
-        if np.all(raw_quiet[idx - 4 : idx + 1]):
-            common_still_mask[idx] = True
+    hold_still_frame_mask = extract_hold_still_mask(frame_records, events)
+    common_still_mask = (
+        both_tracked & hold_still_frame_mask[:-1] & hold_still_frame_mask[1:]
+        if len(hold_still_frame_mask) >= 2
+        else np.zeros_like(both_tracked, dtype=bool)
+    )
+    has_hold_still_trials = bool(np.any(common_still_mask))
 
     # Contiguous tracked triplets mask for second-derivative acceleration roughness (avoids tracking-loss (0,0) jumps)
     contiguous_triplets_mask = ref_tracked[:-2] & ref_tracked[1:-1] & ref_tracked[2:]
@@ -511,14 +557,14 @@ def benchmark_physical_session(
         gestures = tr["gestures"]
 
         c_diffs = np.linalg.norm(np.diff(c_arr, axis=0), axis=1)
-        still_diffs = c_diffs[common_still_mask] if np.any(common_still_mask) else c_diffs[both_tracked]
+        still_diffs = c_diffs[common_still_mask] if has_hold_still_trials else np.array([], dtype=float)
 
         accel = np.diff(c_arr, n=2, axis=0)
         accel_mags = np.linalg.norm(accel, axis=1)
         tracked_accel_mags = accel_mags[contiguous_triplets_mask] if np.any(contiguous_triplets_mask) else accel_mags
 
-        rms_still = float(np.sqrt(np.mean(still_diffs ** 2))) if len(still_diffs) > 0 else 0.0
-        p95_still = float(np.percentile(still_diffs, 95)) if len(still_diffs) > 0 else 0.0
+        rms_still: Optional[float] = round(float(np.sqrt(np.mean(still_diffs ** 2))), 2) if len(still_diffs) > 0 else None
+        p95_still: Optional[float] = round(float(np.percentile(still_diffs, 95)), 2) if len(still_diffs) > 0 else None
         roughness = float(np.sqrt(np.mean(tracked_accel_mags ** 2))) if len(tracked_accel_mags) > 0 else 0.0
         avg_overhead = float(np.mean(tr["update_times_us"]))
 
@@ -545,9 +591,10 @@ def benchmark_physical_session(
 
         results[preset] = {
             "total_frames": total_frames,
+            "stationary_source": "EXPLICIT_HOLD_STILL_TRIALS" if has_hold_still_trials else "NO_HOLD_STILL_TRIALS",
             "stationary_pairs_evaluated": int(np.sum(common_still_mask)),
-            "still_displacement_rms_px": round(rms_still, 2),
-            "still_displacement_p95_px": round(p95_still, 2),
+            "still_displacement_rms_px": rms_still,
+            "still_displacement_p95_px": p95_still,
             "trajectory_roughness": round(roughness, 2),
             "pinch_onset_slip_mean_px": round(onset_slip_mean, 2),
             "pinch_onset_slip_max_px": round(onset_slip_max, 2),
@@ -667,10 +714,12 @@ def main() -> int:
             print("-" * len(phys_header))
             for p in PRESETS:
                 pr = p_dict[p]
+                s_rms = f"{pr['still_displacement_rms_px']:>8.2f}px" if pr["still_displacement_rms_px"] is not None else "       N/A"
+                s_p95 = f"{pr['still_displacement_p95_px']:>8.2f}px" if pr["still_displacement_p95_px"] is not None else "       N/A"
                 p_row = (
                     f"{p:<16} | "
-                    f"{pr['still_displacement_rms_px']:>8.2f}px | "
-                    f"{pr['still_displacement_p95_px']:>8.2f}px | "
+                    f"{s_rms} | "
+                    f"{s_p95} | "
                     f"{pr['trajectory_roughness']:>10.2f} | "
                     f"{pr['pinch_onset_slip_mean_px']:>9.2f}px | "
                     f"{pr['clicks_dispatched']:>6} | "

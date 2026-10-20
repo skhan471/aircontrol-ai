@@ -31,6 +31,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--width", type=int, default=640, help="Camera capture width (default: 640)")
     parser.add_argument("--height", type=int, default=480, help="Camera capture height (default: 480)")
     parser.add_argument("--fps", type=int, default=30, help="Target framerate (default: 30)")
+    parser.add_argument("--fourcc", type=str, default="MJPG", help="Preferred camera FOURCC codec (default: MJPG)")
+    parser.add_argument(
+        "--task-mode",
+        choices=["HOLD_STILL", "SLOW_TRACE", "PINCH_ON_TARGET", "DISTRACTORS", "TARGET_ACQUISITION", "ALL"],
+        default=None,
+        help="Run standardized interaction task protocol with ground-truth JSONL logging",
+    )
+    parser.add_argument("--task-seed", type=int, default=42, help="Random seed for reproducible task targets (default: 42)")
     parser.add_argument("--mock-backend", action="store_true", help="Force MockActionBackend without OS injection")
     parser.add_argument("--synthetic", action="store_true", help="Force synthetic video generator")
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug logging")
@@ -44,7 +52,7 @@ def main() -> int:
     log_level = logging.DEBUG if args.debug else logging.INFO
     configure_logging(level=log_level)
 
-    logger.info("Initializing AirControl AI Desktop Application (Milestone 3 - Adaptive Cursor Stabilization)...")
+    logger.info("Initializing AirControl AI Desktop Application...")
 
     # Configure per-monitor DPI awareness before creating Qt widgets or initializing screens
     if sys.platform == "win32":
@@ -68,6 +76,8 @@ def main() -> int:
         config.filters.d_cutoff = args.d_cutoff
     if args.exposure is not None:
         config.camera.exposure = args.exposure
+    if args.fourcc:
+        config.camera.fourcc = args.fourcc.strip().upper()
 
     config.camera.device_index = -1 if args.synthetic else args.camera
     config.camera.width = args.width
@@ -82,7 +92,11 @@ def main() -> int:
     app.setApplicationName("AirControl AI")
     app.setOrganizationName("AirControl")
 
-    window = MainWindow(config=config)
+    window = MainWindow(
+        config=config,
+        task_mode=args.task_mode,
+        task_seed=args.task_seed,
+    )
     window.show()
 
     logger.info("AirControl AI application event loop running")

@@ -214,6 +214,23 @@ def synthetic_tremor_sanity_test(
     }
 
 
+def evaluate_benchmark_validity(
+    hands_detected_count: int,
+    measured_count: int,
+    synthetic: bool = False,
+    min_hand_pct: float = 80.0,
+) -> tuple[bool, str, float]:
+    """Evaluate Section F.8 benchmark validity criterion (>= 80% hand presence required for live runs)."""
+    hand_pct = (hands_detected_count / max(1, measured_count)) * 100.0
+    if not synthetic and hand_pct < min_hand_pct:
+        return (
+            False,
+            f"INVALID: hold a hand in view (detected hand in only {hand_pct:.1f}% of frames, required >= {min_hand_pct:.0f}%)",
+            hand_pct,
+        )
+    return True, "VALID", hand_pct
+
+
 def run_pipeline_benchmark(
     camera_index: int = 0,
     exposure: Optional[float] = None,
@@ -305,6 +322,7 @@ def run_pipeline_benchmark(
     frame_read_waits: List[float] = []
     queue_waits: List[float] = []
     dispatch_latencies: List[float] = []
+    loop_latencies: List[float] = []
 
     warmup_count = 0
     measured_count = 0
@@ -330,6 +348,7 @@ def run_pipeline_benchmark(
 
             # Process frame
             try:
+                t_loop_start = time.perf_counter_ns()
                 lm_pkt = detector.detect(frame_pkt)
                 t_disp_start = time.perf_counter_ns()
                 dispatcher.process_frame(lm_pkt)
@@ -357,12 +376,14 @@ def run_pipeline_benchmark(
             read_wait_ms = (frame_pkt.t_capture_end_ns - frame_pkt.t_capture_start_ns) / 1_000_000.0
             q_wait_ms = (lm_pkt.t_infer_start_ns - frame_pkt.t_capture_end_ns) / 1_000_000.0
             disp_ms = (t_disp_end - t_disp_start) / 1_000_000.0
+            loop_ms = (t_disp_end - t_loop_start) / 1_000_000.0
 
             pipeline_latencies.append(pipeline_ms)
             infer_latencies_overall.append(infer_ms)
             frame_read_waits.append(read_wait_ms)
             queue_waits.append(q_wait_ms)
             dispatch_latencies.append(disp_ms)
+            loop_latencies.append(loop_ms)
 
             if lm_pkt.has_hand:
                 hands_detected_count += 1
@@ -384,14 +405,12 @@ def run_pipeline_benchmark(
     cap_interval_s = (last_cap_end_ns - first_cap_end_ns) / 1_000_000_000.0
     acquisition_fps = (measured_count / cap_interval_s) if cap_interval_s > 0 else processed_fps
 
-    hand_pct = (hands_detected_count / max(1, measured_count)) * 100.0
-
     # Section F.8 validity criterion
-    is_valid = True
-    validation_status = "VALID"
-    if not synthetic and hand_pct < 80.0:
-        is_valid = False
-        validation_status = f"INVALID: hold a hand in view (detected hand in only {hand_pct:.1f}% of frames, required >= 80%)"
+    is_valid, validation_status, hand_pct = evaluate_benchmark_validity(
+        hands_detected_count=hands_detected_count,
+        measured_count=measured_count,
+        synthetic=synthetic,
+    )
 
     def _stats(arr: List[float]) -> Dict[str, float]:
         if not arr:
@@ -443,6 +462,7 @@ def run_pipeline_benchmark(
             "frame_read_wait": _stats(frame_read_waits),
             "queue_wait": _stats(queue_waits),
             "action_dispatch": _stats(dispatch_latencies),
+            "loop_latency": _stats(loop_latencies),
         },
     }
 

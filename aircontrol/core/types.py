@@ -186,6 +186,11 @@ class LandmarkPacket:
         return (self.t_infer_start_ns - self.t_capture_end_ns) / 1_000_000.0
 
     @property
+    def queue_wait_ms(self) -> float:
+        """Canonical queue wait time between frame capture completion and inference start."""
+        return (self.t_infer_start_ns - self.t_capture_end_ns) / 1_000_000.0
+
+    @property
     def inference_latency_ms(self) -> float:
         """Inference execution duration."""
         return (self.t_infer_end_ns - self.t_infer_start_ns) / 1_000_000.0
@@ -209,9 +214,15 @@ class LatencyMetrics:
     fps: float = 0.0
     capture_median_ms: float = 0.0
     capture_p95_ms: float = 0.0
+    queue_wait_median_ms: float = 0.0
+    queue_wait_p95_ms: float = 0.0
     inference_median_ms: float = 0.0
     inference_p95_ms: float = 0.0
     total_median_ms: float = 0.0
     total_p95_ms: float = 0.0
+    pipeline_median_ms: float = 0.0
+    pipeline_p95_ms: float = 0.0
+    loop_median_ms: float = 0.0
+    loop_p95_ms: float = 0.0
     frames_processed: int = 0
     frames_dropped: int = 0

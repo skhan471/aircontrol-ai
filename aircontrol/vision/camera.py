@@ -146,9 +146,11 @@ class VideoCaptureThread(threading.Thread):
             cap = cv2.VideoCapture(self.config.device_index, backend)
 
             if cap.isOpened():
-                # On Windows, MJPG fourcc significantly reduces USB transfer delay and stabilizes 30 FPS
-                if platform.system() == "Windows":
-                    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+                # Apply configured FOURCC (e.g. MJPG) before resolution and FPS negotiation.
+                # Do not force if hardware rejects it; read back actual negotiated format below.
+                req_fourcc = (self.config.fourcc or "MJPG").strip().upper()
+                if len(req_fourcc) == 4:
+                    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*req_fourcc))
 
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.config.width)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.config.height)
@@ -187,6 +189,7 @@ class VideoCaptureThread(threading.Thread):
                     "width": actual_w,
                     "height": actual_h,
                     "fps": actual_fps,
+                    "requested_fourcc": req_fourcc,
                     "fourcc": fourcc_str,
                     "exposure": actual_exp,
                     "auto_exposure": actual_auto_exp,

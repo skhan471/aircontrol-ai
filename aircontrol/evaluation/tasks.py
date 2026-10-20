@@ -1,0 +1,500 @@
+"""Standardized physical and synthetic interaction task runner for AirControl AI.
+
+Supports:
+1. HOLD_STILL: Three 10-second stationary cursor trials.
+2. SLOW_TRACE: Smooth continuous trajectory tracking trial.
+3. PINCH_ON_TARGET: Ten target-directed selection trials.
+4. DISTRACTORS: Thirty seconds of ordinary hand movement without intended clicking.
+5. TARGET_ACQUISITION: Fitts' Law target-acquisition experiment (>= 20 trials, 3 widths,
+   controlled distances, seeded positions, Shannon ID = log2(D/W + 1)).
+6. ALL: Sequential execution of all standardized tasks.
+
+Strictly separates human-task ground-truth labels (human_intent_label, intended_action)
+from automatically inferred gesture/intent states.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+from typing import Any, Callable, Dict, List, Optional, Tuple
+import numpy as np
+
+from aircontrol.core.logger import get_logger
+
+logger = get_logger("evaluation.tasks")
+
+TASK_MODES: Tuple[str, ...] = (
+    "HOLD_STILL",
+    "SLOW_TRACE",
+    "PINCH_ON_TARGET",
+    "DISTRACTORS",
+    "TARGET_ACQUISITION",
+    "ALL",
+)
+
+# Predefined Fitts' Law widths and distances in screen pixels
+DEFAULT_TARGET_WIDTHS_PX: Tuple[float, float, float] = (32.0, 64.0, 96.0)
+DEFAULT_TARGET_DISTANCES_PX: Tuple[float, float, float] = (220.0, 360.0, 500.0)
+
+
+def compute_shannon_fitts_id(distance_px: float, width_px: float) -> float:
+    """Compute Shannon formulation of Fitts' Index of Difficulty: ID = log2(D/W + 1)."""
+    if width_px <= 0.0:
+        raise ValueError(f"Target width must be positive, got {width_px}")
+    if distance_px < 0.0:
+        raise ValueError(f"Movement distance must be non-negative, got {distance_px}")
+    return float(math.log2((distance_px / width_px) + 1.0))
+
+
+@dataclass
+class TaskTrialSpec:
+    """Specification and runtime state of a single interaction trial."""
+    task_name: str
+    trial_id: str
+    trial_index: int
+    intended_action: str
+    default_human_intent_label: str
+    start_pos: Tuple[int, int]
+    target_pos: Tuple[int, int]
+    target_width_px: float
+    movement_distance_px: float
+    fitts_id: float
+    duration_limit_s: float
+    requires_click: bool = False
+    random_seed: int = 42
+
+    # Runtime fields populated during execution
+    start_timestamp_s: Optional[float] = None
+    end_timestamp_s: Optional[float] = None
+    outcome: Optional[str] = None  # SUCCESS, MISS, TIMEOUT, COMPLETED
+    selection_pos: Optional[Tuple[int, int]] = None
+    selection_error_px: Optional[float] = None
+    max_overshoot_px: float = 0.0
+    false_clicks_count: int = 0
+    missed_clicks_count: int = 0
+    pinch_onset_displacements_px: List[float] = field(default_factory=list)
+    frames_total: int = 0
+    frames_tracked: int = 0
+    tracking_loss_episodes: int = 0
+
+
+class InteractionTaskRunner:
+    """Deterministic state machine sequencing standardized interaction tasks and logging ground-truth events."""
+
+    def __init__(
+        self,
+        task_mode: str = "HOLD_STILL",
+        screen_size: Tuple[int, int] = (1920, 1080),
+        random_seed: int = 42,
+        event_sink: Optional[Callable[[Dict[str, Any]], None]] = None,
+        target_acquisition_trials: int = 24,
+    ) -> None:
+        mode_upper = task_mode.strip().upper()
+        if mode_upper not in TASK_MODES:
+            raise ValueError(f"Unsupported task_mode '{task_mode}'. Valid modes: {TASK_MODES}")
+        if target_acquisition_trials < 20:
+            raise ValueError(f"TARGET_ACQUISITION requires >= 20 trials, got {target_acquisition_trials}")
+
+        self.task_mode = mode_upper
+        self.screen_size = screen_size
+        self.random_seed = int(random_seed)
+        self.event_sink = event_sink
+        self.target_acquisition_trials = target_acquisition_trials
+
+        self.trials: List[TaskTrialSpec] = self._build_trials()
+        self._current_idx: int = 0
+        self._started: bool = False
+        self._finished: bool = False
+        self._prev_has_hand: bool = True
+        self._active_task_name: Optional[str] = None
+        self._pinch_down_pos: Optional[Tuple[int, int]] = None
+        self.emitted_events: List[Dict[str, Any]] = []
+
+    def _emit(self, payload: Dict[str, Any]) -> None:
+        """Send a ground-truth task event to the recorder sink and store locally."""
+        event = {
+            "label_source": "human_task_protocol",
+            "random_seed": self.random_seed,
+            **payload,
+        }
+        self.emitted_events.append(event)
+        if self.event_sink is not None:
+            self.event_sink(event)
+
+    def _build_trials(self) -> List[TaskTrialSpec]:
+        """Construct the sequence of trials for the configured task mode."""
+        rng = np.random.default_rng(self.random_seed)
+        w_scr, h_scr = self.screen_size
+        cx, cy = w_scr // 2, h_scr // 2
+
+        sub_modes = (
+            ["HOLD_STILL", "SLOW_TRACE", "PINCH_ON_TARGET", "DISTRACTORS", "TARGET_ACQUISITION"]
+            if self.task_mode == "ALL"
+            else [self.task_mode]
+        )
+
+        trials: List[TaskTrialSpec] = []
+        for mode in sub_modes:
+            if mode == "HOLD_STILL":
+                # Three 10-second stationary trials at distinct screen anchors
+                anchors = [
+                    (cx, cy),
+                    (int(w_scr * 0.35), int(h_scr * 0.40)),
+                    (int(w_scr * 0.65), int(h_scr * 0.60)),
+                ]
+                for idx in range(3):
+                    tx, ty = anchors[idx]
+                    trials.append(
+                        TaskTrialSpec(
+                            task_name="HOLD_STILL",
+                            trial_id=f"HOLD_STILL_{idx + 1:02d}",
+                            trial_index=idx + 1,
+                            intended_action="HOLD_STILL",
+                            default_human_intent_label="STATIONARY",
+                            start_pos=(tx, ty),
+                            target_pos=(tx, ty),
+                            target_width_px=48.0,
+                            movement_distance_px=0.0,
+                            fitts_id=0.0,
+                            duration_limit_s=10.0,
+                            requires_click=False,
+                            random_seed=self.random_seed,
+                        )
+                    )
+            elif mode == "SLOW_TRACE":
+                # 15-second continuous circular reference trajectory
+                trials.append(
+                    TaskTrialSpec(
+                        task_name="SLOW_TRACE",
+                        trial_id="SLOW_TRACE_01",
+                        trial_index=1,
+                        intended_action="FOLLOW_TRAJECTORY",
+                        default_human_intent_label="MOVING",
+                        start_pos=(cx + 250, cy),
+                        target_pos=(cx + 250, cy),
+                        target_width_px=56.0,
+                        movement_distance_px=float(2.0 * math.pi * 250.0),
+                        fitts_id=compute_shannon_fitts_id(2.0 * math.pi * 250.0, 56.0),
+                        duration_limit_s=15.0,
+                        requires_click=False,
+                        random_seed=self.random_seed,
+                    )
+                )
+            elif mode == "PINCH_ON_TARGET":
+                # Ten target-directed pinch selections
+                prev_x, prev_y = cx, cy
+                for idx in range(10):
+                    angle = float(rng.uniform(0.0, 2.0 * math.pi))
+                    dist = float(rng.choice([220.0, 320.0, 420.0]))
+                    width = 64.0
+                    tx = int(np.clip(cx + math.cos(angle) * dist, 160, w_scr - 160))
+                    ty = int(np.clip(cy + math.sin(angle) * dist, 140, h_scr - 140))
+                    actual_d = math.hypot(tx - prev_x, ty - prev_y)
+                    trials.append(
+                        TaskTrialSpec(
+                            task_name="PINCH_ON_TARGET",
+                            trial_id=f"PINCH_ON_TARGET_{idx + 1:02d}",
+                            trial_index=idx + 1,
+                            intended_action="PINCH_SELECT_TARGET",
+                            default_human_intent_label="MOVING",
+                            start_pos=(prev_x, prev_y),
+                            target_pos=(tx, ty),
+                            target_width_px=width,
+                            movement_distance_px=round(actual_d, 2),
+                            fitts_id=round(compute_shannon_fitts_id(actual_d, width), 4),
+                            duration_limit_s=8.0,
+                            requires_click=True,
+                            random_seed=self.random_seed,
+                        )
+                    )
+                    prev_x, prev_y = tx, ty
+            elif mode == "DISTRACTORS":
+                # Thirty seconds of ordinary hand movement without intended clicking
+                trials.append(
+                    TaskTrialSpec(
+                        task_name="DISTRACTORS",
+                        trial_id="DISTRACTORS_01",
+                        trial_index=1,
+                        intended_action="NO_CLICK_MOVEMENT",
+                        default_human_intent_label="MOVING",
+                        start_pos=(cx, cy),
+                        target_pos=(cx, cy),
+                        target_width_px=64.0,
+                        movement_distance_px=0.0,
+                        fitts_id=0.0,
+                        duration_limit_s=30.0,
+                        requires_click=False,
+                        random_seed=self.random_seed,
+                    )
+                )
+            elif mode == "TARGET_ACQUISITION":
+                # At least 20 Fitts' Law trials cycling across 3 widths and controlled distances
+                combos: List[Tuple[float, float]] = [
+                    (w_val, d_val)
+                    for w_val in DEFAULT_TARGET_WIDTHS_PX
+                    for d_val in DEFAULT_TARGET_DISTANCES_PX
+                ]
+                trial_specs_raw: List[Tuple[float, float]] = []
+                while len(trial_specs_raw) < self.target_acquisition_trials:
+                    perm = rng.permutation(len(combos))
+                    for p_i in perm:
+                        trial_specs_raw.append(combos[int(p_i)])
+                        if len(trial_specs_raw) >= self.target_acquisition_trials:
+                            break
+
+                prev_x, prev_y = cx, cy
+                for idx, (width, nominal_d) in enumerate(trial_specs_raw):
+                    # Choose a deterministic angle that keeps target well inside screen bounds
+                    placed = False
+                    tx, ty = cx, cy
+                    base_angle = float(rng.uniform(0.0, 2.0 * math.pi))
+                    for step in range(16):
+                        ang = base_angle + step * (2.0 * math.pi / 16.0)
+                        cand_x = int(round(prev_x + math.cos(ang) * nominal_d))
+                        cand_y = int(round(prev_y + math.sin(ang) * nominal_d))
+                        margin = int(width) + 80
+                        if margin <= cand_x <= (w_scr - margin) and margin <= cand_y <= (h_scr - margin):
+                            tx, ty = cand_x, cand_y
+                            placed = True
+                            break
+                    if not placed:
+                        # Fallback radial placement from screen center
+                        ang = base_angle
+                        r_lim = min(nominal_d, min(w_scr, h_scr) * 0.35)
+                        tx = int(round(cx + math.cos(ang) * r_lim))
+                        ty = int(round(cy + math.sin(ang) * r_lim))
+
+                    actual_d = math.hypot(tx - prev_x, ty - prev_y)
+                    if actual_d < 1.0:
+                        actual_d = nominal_d
+                    f_id = compute_shannon_fitts_id(actual_d, width)
+                    trials.append(
+                        TaskTrialSpec(
+                            task_name="TARGET_ACQUISITION",
+                            trial_id=f"TARGET_ACQ_{idx + 1:02d}",
+                            trial_index=idx + 1,
+                            intended_action="ACQUIRE_AND_SELECT_TARGET",
+                            default_human_intent_label="MOVING",
+                            start_pos=(prev_x, prev_y),
+                            target_pos=(tx, ty),
+                            target_width_px=float(width),
+                            movement_distance_px=round(actual_d, 2),
+                            fitts_id=round(f_id, 4),
+                            duration_limit_s=10.0,
+                            requires_click=True,
+                            random_seed=self.random_seed,
+                        )
+                    )
+                    prev_x, prev_y = tx, ty
+
+        return trials
+
+    @property
+    def is_finished(self) -> bool:
+        return self._finished
+
+    @property
+    def current_trial(self) -> Optional[TaskTrialSpec]:
+        if self._finished or self._current_idx >= len(self.trials):
+            return None
+        return self.trials[self._current_idx]
+
+    def _start_trial(self, trial: TaskTrialSpec, timestamp_s: float) -> None:
+        if self._active_task_name != trial.task_name:
+            if self._active_task_name is not None:
+                self._emit({
+                    "event_subtype": "task_end",
+                    "task_name": self._active_task_name,
+                    "timestamp_s": round(timestamp_s, 6),
+                    "timestamp_ns": int(timestamp_s * 1e9),
+                })
+            self._active_task_name = trial.task_name
+            self._emit({
+                "event_subtype": "task_start",
+                "task_name": trial.task_name,
+                "timestamp_s": round(timestamp_s, 6),
+                "timestamp_ns": int(timestamp_s * 1e9),
+            })
+
+        trial.start_timestamp_s = timestamp_s
+        self._pinch_down_pos = None
+        self._prev_has_hand = True
+        self._emit({
+            "event_subtype": "trial_start",
+            "task_name": trial.task_name,
+            "trial_id": trial.trial_id,
+            "trial_index": trial.trial_index,
+            "timestamp_s": round(timestamp_s, 6),
+            "timestamp_ns": int(timestamp_s * 1e9),
+            "start_pos": list(trial.start_pos),
+            "target_pos": list(trial.target_pos),
+            "target_width_px": trial.target_width_px,
+            "movement_distance_px": trial.movement_distance_px,
+            "fitts_id": trial.fitts_id,
+            "intended_action": trial.intended_action,
+            "human_intent_label": trial.default_human_intent_label,
+        })
+
+    def _finish_trial(self, trial: TaskTrialSpec, timestamp_s: float, outcome: str) -> None:
+        trial.end_timestamp_s = timestamp_s
+        trial.outcome = outcome
+        acq_time_s = (
+            (trial.end_timestamp_s - trial.start_timestamp_s)
+            if trial.start_timestamp_s is not None
+            else 0.0
+        )
+        self._emit({
+            "event_subtype": "trial_end",
+            "task_name": trial.task_name,
+            "trial_id": trial.trial_id,
+            "trial_index": trial.trial_index,
+            "timestamp_s": round(timestamp_s, 6),
+            "timestamp_ns": int(timestamp_s * 1e9),
+            "acquisition_time_s": round(max(0.0, acq_time_s), 6),
+            "start_pos": list(trial.start_pos),
+            "target_pos": list(trial.target_pos),
+            "target_width_px": trial.target_width_px,
+            "movement_distance_px": trial.movement_distance_px,
+            "fitts_id": trial.fitts_id,
+            "intended_action": trial.intended_action,
+            "outcome": outcome,
+            "selection_pos": list(trial.selection_pos) if trial.selection_pos else None,
+            "selection_error_px": round(trial.selection_error_px, 2) if trial.selection_error_px is not None else None,
+            "max_overshoot_px": round(trial.max_overshoot_px, 2),
+            "false_clicks_count": trial.false_clicks_count,
+            "missed_clicks_count": trial.missed_clicks_count,
+            "frames_total": trial.frames_total,
+            "frames_tracked": trial.frames_tracked,
+            "tracking_loss_episodes": trial.tracking_loss_episodes,
+        })
+
+        self._current_idx += 1
+        if self._current_idx >= len(self.trials):
+            self._finished = True
+            if self._active_task_name is not None:
+                self._emit({
+                    "event_subtype": "task_end",
+                    "task_name": self._active_task_name,
+                    "timestamp_s": round(timestamp_s, 6),
+                    "timestamp_ns": int(timestamp_s * 1e9),
+                })
+                self._active_task_name = None
+        else:
+            self._start_trial(self.trials[self._current_idx], timestamp_s)
+
+    def step(
+        self,
+        timestamp_s: float,
+        cursor_pos: Tuple[int, int],
+        has_hand: bool,
+        gesture_name: str,
+        action_dispatched: bool,
+        is_pinch_transition: bool = False,
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """Advance task state for the current frame.
+
+        Returns:
+            (frame_task_info, hud_overlay_info)
+        """
+        if self._finished or not self.trials:
+            return None, None
+
+        if not self._started:
+            self._started = True
+            self._start_trial(self.trials[0], timestamp_s)
+
+        trial = self.current_trial
+        if trial is None:
+            return None, None
+
+        trial.frames_total += 1
+        if has_hand:
+            trial.frames_tracked += 1
+        elif self._prev_has_hand:
+            trial.tracking_loss_episodes += 1
+        self._prev_has_hand = has_hand
+
+        elapsed_s = max(0.0, timestamp_s - (trial.start_timestamp_s or timestamp_s))
+
+        # Dynamic reference target for SLOW_TRACE
+        if trial.task_name == "SLOW_TRACE":
+            cx, cy = self.screen_size[0] // 2, self.screen_size[1] // 2
+            omega = (2.0 * math.pi) / max(1.0, trial.duration_limit_s)
+            tx = int(round(cx + 250.0 * math.cos(omega * elapsed_s)))
+            ty = int(round(cy + 250.0 * math.sin(omega * elapsed_s)))
+            trial.target_pos = (tx, ty)
+
+        tx, ty = trial.target_pos
+        dist_to_target = math.hypot(cursor_pos[0] - tx, cursor_pos[1] - ty)
+        radius = trial.target_width_px / 2.0
+
+        # Track overshoot along movement axis for target-acquisition tasks
+        if trial.movement_distance_px > 1.0 and has_hand:
+            sx, sy = trial.start_pos
+            vx, vy = (tx - sx), (ty - sy)
+            v_norm = math.hypot(vx, vy)
+            if v_norm > 1.0:
+                proj = ((cursor_pos[0] - sx) * vx + (cursor_pos[1] - sy) * vy) / v_norm
+                if proj > v_norm:
+                    overshoot = proj - v_norm
+                    if overshoot > trial.max_overshoot_px:
+                        trial.max_overshoot_px = overshoot
+
+        # Determine protocol-defined human intent label (strictly from task phase & target geometry,
+        # NEVER copied from the rule classifier)
+        if trial.task_name == "HOLD_STILL":
+            human_intent_label = "STATIONARY"
+        elif trial.task_name in ("SLOW_TRACE", "DISTRACTORS"):
+            human_intent_label = "MOVING"
+        else:
+            # Target-selection trial (PINCH_ON_TARGET or TARGET_ACQUISITION):
+            # Outside target tolerance -> ballistic/corrective approach (MOVING);
+            # Inside target tolerance while executing selection -> GESTURE_TRANSITION (if pinching) or STATIONARY (if dwelling)
+            if dist_to_target <= radius * 1.25:
+                human_intent_label = "GESTURE_TRANSITION" if is_pinch_transition else "STATIONARY"
+            else:
+                human_intent_label = "MOVING"
+
+        click_occurred = action_dispatched and gesture_name in ("PINCH_CLICK", "DWELL_CLICK")
+
+        if click_occurred:
+            if not trial.requires_click:
+                trial.false_clicks_count += 1
+            else:
+                trial.selection_pos = cursor_pos
+                trial.selection_error_px = dist_to_target
+                if dist_to_target <= radius:
+                    self._finish_trial(trial, timestamp_s, outcome="SUCCESS")
+                else:
+                    trial.missed_clicks_count += 1
+                    self._finish_trial(trial, timestamp_s, outcome="MISS")
+        elif elapsed_s >= trial.duration_limit_s:
+            outcome = "TIMEOUT" if trial.requires_click else "COMPLETED"
+            self._finish_trial(trial, timestamp_s, outcome=outcome)
+
+        frame_task_info = {
+            "label_source": "human_task_protocol",
+            "task_name": trial.task_name,
+            "trial_id": trial.trial_id,
+            "trial_index": trial.trial_index,
+            "intended_action": trial.intended_action,
+            "human_intent_label": human_intent_label,
+            "target_pos": list(trial.target_pos),
+            "target_width_px": trial.target_width_px,
+            "movement_distance_px": trial.movement_distance_px,
+            "fitts_id": trial.fitts_id,
+            "elapsed_s": round(elapsed_s, 3),
+        }
+
+        hud_overlay = {
+            "task_name": trial.task_name,
+            "trial_id": trial.trial_id,
+            "trial_progress": f"{self._current_idx + 1}/{len(self.trials)}",
+            "target_pos": trial.target_pos,
+            "target_width_px": trial.target_width_px,
+            "screen_size": self.screen_size,
+            "remaining_s": max(0.0, trial.duration_limit_s - elapsed_s),
+            "intended_action": trial.intended_action,
+        }
+        return frame_task_info, hud_overlay

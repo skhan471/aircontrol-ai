@@ -44,7 +44,8 @@ from aircontrol.core.types import (
     LandmarkPacket,
     LatencyMetrics,
 )
-from aircontrol.gestures.pinch import PinchDetector
+from aircontrol.evaluation.tasks import InteractionTaskRunner
+from aircontrol.gestures.pinch import PinchDetector, PinchEvent
 from aircontrol.gestures.scroll import ScrollDetector
 from aircontrol.recording.session import SessionRecorder
 from aircontrol.ui.dashboard import MetricsDashboard
@@ -72,6 +73,7 @@ class PipelineWorker(QThread):
         recorder: Optional[SessionRecorder] = None,
         preset_name: str = "m2_default",
         debug_mode: bool = False,
+        task_runner: Optional[InteractionTaskRunner] = None,
         parent: Optional[QObject] = None,
     ) -> None:
         super().__init__(parent)
@@ -82,13 +84,17 @@ class PipelineWorker(QThread):
         self.recorder = recorder or SessionRecorder()
         self.preset_name = preset_name
         self.debug_mode = debug_mode
+        self.task_runner = task_runner
         self._running = True
 
         # Rolling window history for FPS and latency stats (60 frames)
         self._window_size = 60
         self._capture_latencies: Deque[float] = collections.deque(maxlen=self._window_size)
+        self._queue_wait_latencies: Deque[float] = collections.deque(maxlen=self._window_size)
         self._infer_latencies: Deque[float] = collections.deque(maxlen=self._window_size)
         self._total_latencies: Deque[float] = collections.deque(maxlen=self._window_size)
+        self._pipeline_latencies: Deque[float] = collections.deque(maxlen=self._window_size)
+        self._loop_latencies: Deque[float] = collections.deque(maxlen=self._window_size)
         self._frame_times: Deque[float] = collections.deque(maxlen=self._window_size)
         self._processed_count = 0
 
@@ -110,7 +116,8 @@ class PipelineWorker(QThread):
                 continue
 
             try:
-                now = time.perf_counter()
+                t_loop_start_ns = time.perf_counter_ns()
+                now = t_loop_start_ns / 1e9
                 self._frame_times.append(now)
                 self._processed_count += 1
 
@@ -119,18 +126,52 @@ class PipelineWorker(QThread):
 
                 # 2. Process actions through dispatcher (which updates monotonic tracking state machine)
                 action_event: Optional[ActionEvent] = None
+                task_info = None
+                task_overlay = None
                 if self.dispatcher is not None:
                     action_event = self.dispatcher.process_frame(landmark_packet)
+                    if self.task_runner is not None:
+                        is_pinch_trans = action_event.pinch_event in (
+                            PinchEvent.PINCH_DOWN,
+                            PinchEvent.PINCH_HOLD,
+                            PinchEvent.PINCH_UP,
+                        )
+                        task_info, task_overlay = self.task_runner.step(
+                            timestamp_s=action_event.timestamp_ns / 1e9,
+                            cursor_pos=action_event.cursor_pos,
+                            has_hand=landmark_packet.has_hand,
+                            gesture_name=action_event.gesture_name,
+                            action_dispatched=action_event.action_dispatched,
+                            is_pinch_transition=is_pinch_trans,
+                        )
+                    t_loop_end_ns = time.perf_counter_ns()
+                    loop_ms = (t_loop_end_ns - t_loop_start_ns) / 1_000_000.0
                     if self.recorder is not None:
-                        self.recorder.record_frame(landmark_packet, action_event)
+                        self.recorder.record_frame(
+                            landmark_packet,
+                            action_event,
+                            loop_ms=loop_ms,
+                            task_info=task_info,
+                        )
                 else:
                     # If dispatcher is not attached, maintain coordinator tracking state directly
                     self.coordinator.update_tracking(has_hand=landmark_packet.has_hand)
+                    t_loop_end_ns = time.perf_counter_ns()
+                    loop_ms = (t_loop_end_ns - t_loop_start_ns) / 1_000_000.0
 
                 # 3. Calculate latency metrics
+                q_wait_ms = landmark_packet.queue_wait_ms
+                pipeline_ms = (
+                    (action_event.timestamp_ns - landmark_packet.t_capture_end_ns) / 1_000_000.0
+                    if action_event is not None and action_event.timestamp_ns >= landmark_packet.t_capture_end_ns
+                    else landmark_packet.total_latency_ms
+                )
                 self._capture_latencies.append(landmark_packet.capture_latency_ms)
+                self._queue_wait_latencies.append(q_wait_ms)
                 self._infer_latencies.append(landmark_packet.inference_latency_ms)
                 self._total_latencies.append(landmark_packet.total_latency_ms)
+                self._pipeline_latencies.append(pipeline_ms)
+                self._loop_latencies.append(loop_ms)
 
                 # Rolling FPS
                 fps = 0.0
@@ -143,10 +184,16 @@ class PipelineWorker(QThread):
                     fps=fps,
                     capture_median_ms=float(np.median(self._capture_latencies)) if self._capture_latencies else 0.0,
                     capture_p95_ms=float(np.percentile(self._capture_latencies, 95)) if self._capture_latencies else 0.0,
+                    queue_wait_median_ms=float(np.median(self._queue_wait_latencies)) if self._queue_wait_latencies else 0.0,
+                    queue_wait_p95_ms=float(np.percentile(self._queue_wait_latencies, 95)) if self._queue_wait_latencies else 0.0,
                     inference_median_ms=float(np.median(self._infer_latencies)) if self._infer_latencies else 0.0,
                     inference_p95_ms=float(np.percentile(self._infer_latencies, 95)) if self._infer_latencies else 0.0,
                     total_median_ms=float(np.median(self._total_latencies)) if self._total_latencies else 0.0,
                     total_p95_ms=float(np.percentile(self._total_latencies, 95)) if self._total_latencies else 0.0,
+                    pipeline_median_ms=float(np.median(self._pipeline_latencies)) if self._pipeline_latencies else 0.0,
+                    pipeline_p95_ms=float(np.percentile(self._pipeline_latencies, 95)) if self._pipeline_latencies else 0.0,
+                    loop_median_ms=float(np.median(self._loop_latencies)) if self._loop_latencies else 0.0,
+                    loop_p95_ms=float(np.percentile(self._loop_latencies, 95)) if self._loop_latencies else 0.0,
                     frames_processed=self._processed_count,
                     frames_dropped=self.frame_queue.dropped_count,
                 )
@@ -168,6 +215,7 @@ class PipelineWorker(QThread):
                     action_event=action_event,
                     preset_name=self.preset_name,
                     debug_mode=self.debug_mode,
+                    task_overlay=task_overlay,
                 )
 
                 # 6. Emit to UI thread
@@ -191,14 +239,19 @@ class MainWindow(QMainWindow):
         self,
         config: Optional[AppConfig] = None,
         action_backend: Optional[ActionBackend] = None,
+        task_mode: Optional[str] = None,
+        task_seed: int = 42,
     ) -> None:
         super().__init__()
         self.config = config or AppConfig()
-        self.setWindowTitle(f"AirControl AI — Touchless Air-Mouse (Milestone 3: {self.config.preset})")
+        self.task_mode = task_mode
+        self.task_seed = task_seed
+        self.setWindowTitle(f"AirControl AI — Touchless Air-Mouse (Milestone 4: {self.config.preset})")
         self.resize(1100, 740)
         self.setMinimumSize(800, 560)
         self._apply_dark_theme()
         self._is_shut_down: bool = False
+        self._camera_metadata_synced: bool = False
 
         # Core components
         self.frame_queue: DropOldestQueue[FramePacket] = DropOldestQueue(maxsize=1)
@@ -266,8 +319,20 @@ class MainWindow(QMainWindow):
             latch_radius_px=self.config.gesture.latch_radius_px,
             latch_timeout_s=self.config.gesture.latch_timeout_s,
         )
-        self.recorder = SessionRecorder(config=self.config)
+        self.recorder = SessionRecorder(
+            config=self.config,
+            actual_fourcc=self.config.camera.fourcc,
+        )
         self.coordinator.register_state_callback(self.recorder.record_state_transition)
+
+        self.task_runner: Optional[InteractionTaskRunner] = None
+        if self.task_mode:
+            self.task_runner = InteractionTaskRunner(
+                task_mode=self.task_mode,
+                screen_size=(screen_bounds[2], screen_bounds[3]),
+                random_seed=self.task_seed,
+                event_sink=self.recorder.record_task_event,
+            )
 
         self.capture_thread = VideoCaptureThread(
             config=self.config.camera,
@@ -300,6 +365,7 @@ class MainWindow(QMainWindow):
             recorder=self.recorder,
             preset_name=self.config.preset,
             debug_mode=getattr(self, "debug_mode", False),
+            task_runner=self.task_runner,
         )
         self.worker.frame_ready.connect(self._on_frame_ready)
         self.worker.error_occurred.connect(self._on_pipeline_error)
@@ -532,6 +598,19 @@ class MainWindow(QMainWindow):
         action_event: Optional[ActionEvent],
     ) -> None:
         """Slot receiving processed frames and telemetry from background worker."""
+        if not self._camera_metadata_synced:
+            cam_settings = self.capture_thread.actual_settings
+            if cam_settings:
+                self._camera_metadata_synced = True
+                self.recorder.update_camera_metadata(
+                    actual_fps=cam_settings.get("fps"),
+                    actual_fourcc=cam_settings.get("fourcc"),
+                    camera_resolution=(
+                        int(cam_settings.get("width", self.config.camera.width)),
+                        int(cam_settings.get("height", self.config.camera.height)),
+                    ),
+                )
+
         # 1. Update video viewport
         self.viewport.update_frame(annotated_image)
 

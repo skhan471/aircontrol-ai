@@ -17,6 +17,9 @@ class CameraConfig(BaseModel):
     backend: Literal["DSHOW", "MSMF", "DEFAULT"] = Field(
         default="DSHOW", description="Capture backend API (DSHOW recommended for Windows)"
     )
+    fourcc: str = Field(
+        default="MJPG", description="Preferred camera FOURCC format applied before resolution/FPS negotiation"
+    )
     buffer_size: int = Field(default=1, ge=1, le=5, description="OpenCV internal buffer size")
     exposure: Optional[float] = Field(default=None, description="Manual camera exposure setting (if supported)")
 

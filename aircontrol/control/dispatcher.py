@@ -181,10 +181,11 @@ class ActionDispatcher:
             else:
                 gesture_name = "HOVER"
 
-            # 5. Gated OS input dispatch (synchronized under coordinator lock to prevent stale post-E-stop actions)
-            with self.coordinator._lock:
-                current_state = self.coordinator.state
-                if current_state == ControlState.ACTIVE_CONTROL:
+            # 5. Gated OS input dispatch (epoch-synchronized so slow OS calls never hold coordinator lock
+            # and in-flight actions cannot leave buttons held after emergency stop)
+            admitted, epoch, current_state = self.coordinator.try_admit_dispatch()
+            if admitted:
+                try:
                     if scroll_event.has_scroll:
                         self.backend.scroll(dx=0, dy=scroll_dy)
                         dispatched = True
@@ -193,11 +194,15 @@ class ActionDispatcher:
                         self.backend.move_cursor(cursor_x, cursor_y)
                         dispatched = True
 
-                        # Handle discrete clicks and drags
-                        if pinch_event == PinchEvent.PINCH_DOWN:
-                            self.backend.mouse_down(MouseButton.LEFT)
-                        elif pinch_event == PinchEvent.PINCH_UP:
-                            self.backend.mouse_up(MouseButton.LEFT)
+                        # Handle discrete clicks and drags only if safety epoch remains valid
+                        if self.coordinator.is_epoch_valid(epoch):
+                            if pinch_event == PinchEvent.PINCH_DOWN:
+                                self.backend.mouse_down(MouseButton.LEFT)
+                            elif pinch_event == PinchEvent.PINCH_UP:
+                                self.backend.mouse_up(MouseButton.LEFT)
+                finally:
+                    if not self.coordinator.finalize_dispatch(epoch):
+                        current_state = self.coordinator.state
         else:
             # Tracking lost
             self.coordinator.update_tracking(has_hand=False, timestamp_s=t_sec)
@@ -216,11 +221,14 @@ class ActionDispatcher:
                 pinch_evt, _ = self.pinch_detector.update(None)
                 self.scroll_detector.reset()
                 gesture_name = "NONE"
-                with self.coordinator._lock:
-                    current_state = self.coordinator.state
-                    if pinch_evt == PinchEvent.PINCH_UP and current_state == ControlState.ACTIVE_CONTROL:
+                admitted, epoch, current_state = self.coordinator.try_admit_dispatch(allow_grace_release=True)
+                if pinch_evt == PinchEvent.PINCH_UP and admitted:
+                    try:
                         self.backend.mouse_up(MouseButton.LEFT)
                         dispatched = True
+                    finally:
+                        if not self.coordinator.finalize_dispatch(epoch):
+                            current_state = self.coordinator.state
 
         return ActionEvent(
             frame_id=packet.frame_id,
