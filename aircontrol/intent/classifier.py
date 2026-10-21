@@ -164,8 +164,13 @@ class RuleBasedIntentClassifier:
         elapsed_in_state_ms = max(0.0, (ts - self._state_enter_timestamp_s) * 1000.0)
         min_dur_satisfied = elapsed_in_state_ms >= (self.config.min_state_duration_ms - 1e-6)
 
-        # Effective speed combines rolling window speed with instantaneous step speed
-        eff_speed = max(features.cursor_velocity_px_s, features.instantaneous_speed_px_s * 0.85)
+        # Effective speed combines rolling window speed with instantaneous step speed;
+        # once continuous stationary duration exceeds stationary_min_duration_ms, use instantaneous speed
+        # so prior fast movement in the tail of the 300ms window does not delay STATIONARY entry.
+        if features.stationary_duration_ms >= self.config.stationary_min_duration_ms:
+            eff_speed = features.instantaneous_speed_px_s
+        else:
+            eff_speed = max(features.cursor_velocity_px_s, features.instantaneous_speed_px_s * 0.85)
         abs_pinch_rate = abs(features.pinch_distance_rate_per_s)
 
         # Priority 1: GESTURE_TRANSITION check

@@ -45,6 +45,7 @@ from aircontrol.core.types import (
     LatencyMetrics,
 )
 from aircontrol.evaluation.tasks import InteractionTaskRunner
+from aircontrol.gestures.dwell import DwellDetector
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent
 from aircontrol.gestures.scroll import ScrollDetector
 from aircontrol.intent.classifier import RuleBasedIntentClassifier
@@ -314,6 +315,11 @@ class MainWindow(QMainWindow):
             if self.config.intent.enabled
             else None
         )
+        self.dwell_detector: Optional[DwellDetector] = (
+            DwellDetector(config=self.config.dwell)
+            if self.config.dwell.enabled
+            else None
+        )
 
         self.dispatcher = ActionDispatcher(
             backend=self.action_backend,
@@ -326,6 +332,7 @@ class MainWindow(QMainWindow):
             latch_radius_px=self.config.gesture.latch_radius_px,
             latch_timeout_s=self.config.gesture.latch_timeout_s,
             intent_classifier=self.intent_classifier,
+            dwell_detector=self.dwell_detector,
         )
         self.recorder = SessionRecorder(
             config=self.config,
@@ -527,6 +534,7 @@ class MainWindow(QMainWindow):
         data = self.cam_combo.currentData()
         if data is not None:
             val = int(data)
+            self.dispatcher.reset_for_camera_reconnect()
             if val == -1:
                 logger.info("User explicitly switched to Simulated Stream mode")
                 self.capture_thread.change_camera(-1, force_synthetic=True)
@@ -541,6 +549,7 @@ class MainWindow(QMainWindow):
             val = int(data)
             logger.info(f"User explicitly requested camera reconnection for device {val}")
             self.statusBar.showMessage(f"Reconnecting camera device {val}...")
+            self.dispatcher.reset_for_camera_reconnect()
             if val == -1:
                 self.capture_thread.change_camera(-1, force_synthetic=True)
             else:
@@ -688,10 +697,12 @@ class MainWindow(QMainWindow):
         self._is_shut_down = True
         logger.info("Initiating deterministic shutdown...")
 
-        # 1. Immediately disarm coordinator and release all held mouse buttons
+        # 1. Immediately disarm coordinator, reset pending gesture/dwell timers, and release all held mouse buttons
         try:
             if hasattr(self, "coordinator") and self.coordinator is not None:
                 self.coordinator.disarm_control(trigger="shutdown", reason="application_shutdown")
+            if hasattr(self, "dispatcher") and self.dispatcher is not None:
+                self.dispatcher.reset_for_camera_reconnect()
             if hasattr(self, "action_backend") and self.action_backend is not None:
                 self.action_backend.release_all()
         except Exception as e:

@@ -43,6 +43,8 @@ PresetName = Literal[
     "m3_one_euro",
     "m3_pinch_aware",
     "m4_rule_intent",
+    "m4_dwell",
+    "m4_full",
 ]
 
 
@@ -114,6 +116,34 @@ class IntentConfig(BaseModel):
     )
 
 
+class DwellConfig(BaseModel):
+    """Dwell-based target selection settings (Milestone 4 Step 3)."""
+    enabled: bool = Field(
+        default=False, description="Enable optional dwell-based selection"
+    )
+    dwell_duration_ms: float = Field(
+        default=800.0, gt=0.0, le=5000.0, description="Stationary hold duration required to trigger a dwell click (ms)"
+    )
+    move_cancel_radius_px: float = Field(
+        default=22.0, gt=0.0, description="Maximum allowed excursion from dwell anchor before cancelling dwell (px)"
+    )
+    rearm_distance_px: float = Field(
+        default=45.0, gt=0.0, description="Minimum movement distance required after a click before another dwell timer can start (px)"
+    )
+    cooldown_ms: float = Field(
+        default=250.0, ge=0.0, description="Post-click cooldown duration before rearming can start a new dwell timer (ms)"
+    )
+    max_stationary_speed_px_s: float = Field(
+        default=55.0, gt=0.0, description="Maximum instantaneous cursor speed to initiate or sustain dwell when rule intent is disabled (px/s)"
+    )
+    require_stationary_intent: bool = Field(
+        default=False, description="Require RuleBasedIntentClassifier state == STATIONARY to accumulate and complete dwell"
+    )
+    max_gap_s: float = Field(
+        default=0.25, gt=0.0, description="Maximum monotonic timestamp gap before resetting pending dwell (seconds)"
+    )
+
+
 class GestureConfig(BaseModel):
     """Pinch and scroll gesture parameters including ablation preset flags."""
     press_threshold: float = Field(default=0.28, gt=0.0, description="Normalized pinch press threshold")
@@ -172,6 +202,7 @@ class AppConfig(BaseModel):
     tracking: TrackingConfig = Field(default_factory=TrackingConfig)
     filters: FilterConfig = Field(default_factory=FilterConfig)
     intent: IntentConfig = Field(default_factory=IntentConfig)
+    dwell: DwellConfig = Field(default_factory=DwellConfig)
     gesture: GestureConfig = Field(default_factory=GestureConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
     mapping: MappingConfig = Field(default_factory=MappingConfig)
@@ -185,6 +216,9 @@ class AppConfig(BaseModel):
         """Apply an ablation preset and return a newly validated AppConfig instance."""
         data = self.model_dump()
         data["preset"] = preset_name
+        data["dwell"]["enabled"] = False
+        data["dwell"]["require_stationary_intent"] = False
+        data["intent"]["enabled"] = False
 
         if preset_name == "baseline_raw":
             data["mapping"]["anchor"] = "INDEX_TIP"
@@ -271,6 +305,54 @@ class AppConfig(BaseModel):
             data["intent"]["press_threshold"] = 0.28
             data["intent"]["release_threshold"] = 0.38
             data["intent"]["enabled"] = True
+            data["filters"]["filter_type"] = "one_euro"
+            data["filters"]["fc_min"] = 1.0
+            data["filters"]["beta"] = 0.005
+            data["filters"]["d_cutoff"] = 1.0
+            data["filters"]["pinch_stabilization"] = True
+        elif preset_name == "m4_dwell":
+            # Milestone 4 Step 3: Frozen m3_pinch_aware foundation + optional dwell selection (pinch retained)
+            data["mapping"]["anchor"] = "INDEX_MCP"
+            data["gesture"]["latch_enabled"] = True
+            data["gesture"]["latch_radius_px"] = 18
+            data["gesture"]["latch_timeout_s"] = 0.20
+            data["gesture"]["hysteresis_enabled"] = True
+            data["gesture"]["rearm_enabled"] = True
+            data["gesture"]["press_threshold"] = 0.28
+            data["gesture"]["release_threshold"] = 0.38
+            data["intent"]["press_threshold"] = 0.28
+            data["intent"]["release_threshold"] = 0.38
+            data["intent"]["enabled"] = False
+            data["dwell"]["enabled"] = True
+            data["dwell"]["dwell_duration_ms"] = 800.0
+            data["dwell"]["move_cancel_radius_px"] = 22.0
+            data["dwell"]["rearm_distance_px"] = 45.0
+            data["dwell"]["cooldown_ms"] = 250.0
+            data["dwell"]["require_stationary_intent"] = False
+            data["filters"]["filter_type"] = "one_euro"
+            data["filters"]["fc_min"] = 1.0
+            data["filters"]["beta"] = 0.005
+            data["filters"]["d_cutoff"] = 1.0
+            data["filters"]["pinch_stabilization"] = True
+        elif preset_name == "m4_full":
+            # Milestone 4 Step 3: Frozen m3_pinch_aware foundation + rule-based intent recognition + dwell selection (pinch retained)
+            data["mapping"]["anchor"] = "INDEX_MCP"
+            data["gesture"]["latch_enabled"] = True
+            data["gesture"]["latch_radius_px"] = 18
+            data["gesture"]["latch_timeout_s"] = 0.20
+            data["gesture"]["hysteresis_enabled"] = True
+            data["gesture"]["rearm_enabled"] = True
+            data["gesture"]["press_threshold"] = 0.28
+            data["gesture"]["release_threshold"] = 0.38
+            data["intent"]["press_threshold"] = 0.28
+            data["intent"]["release_threshold"] = 0.38
+            data["intent"]["enabled"] = True
+            data["dwell"]["enabled"] = True
+            data["dwell"]["dwell_duration_ms"] = 800.0
+            data["dwell"]["move_cancel_radius_px"] = 22.0
+            data["dwell"]["rearm_distance_px"] = 45.0
+            data["dwell"]["cooldown_ms"] = 250.0
+            data["dwell"]["require_stationary_intent"] = True
             data["filters"]["filter_type"] = "one_euro"
             data["filters"]["fc_min"] = 1.0
             data["filters"]["beta"] = 0.005

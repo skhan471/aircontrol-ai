@@ -23,6 +23,7 @@ from aircontrol.core.types import (
     LandmarkPoint,
     Point3D,
 )
+from aircontrol.gestures.dwell import DwellDetector
 from aircontrol.gestures.pinch import PinchDetector
 from aircontrol.gestures.scroll import ScrollDetector
 from aircontrol.intent.classifier import RuleBasedIntentClassifier
@@ -222,6 +223,10 @@ class DeterministicReplayer:
         if self.config.intent.enabled:
             intent_inst = RuleBasedIntentClassifier(config=self.config.intent)
 
+        dwell_inst: Optional[DwellDetector] = None
+        if self.config.dwell.enabled:
+            dwell_inst = DwellDetector(config=self.config.dwell)
+
         dispatcher = ActionDispatcher(
             backend=backend,
             coordinator=coordinator,
@@ -233,6 +238,7 @@ class DeterministicReplayer:
             latch_radius_px=self.config.gesture.latch_radius_px,
             latch_timeout_s=self.config.gesture.latch_timeout_s,
             intent_classifier=intent_inst,
+            dwell_detector=dwell_inst,
         )
 
         comparisons: List[ReplayComparison] = []

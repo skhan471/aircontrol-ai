@@ -13,6 +13,7 @@ from aircontrol.control.filter import OneEuroFilter2D
 from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.core.logger import get_logger
 from aircontrol.core.types import ControlState, LandmarkPacket
+from aircontrol.gestures.dwell import DwellDetector, DwellEvent
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent
 from aircontrol.gestures.scroll import ScrollDetector, ScrollEvent
 from aircontrol.intent.classifier import RuleBasedIntentClassifier
@@ -58,6 +59,7 @@ class ActionDispatcher:
         latch_radius_px: int = 18,
         latch_timeout_s: float = 0.20,
         intent_classifier: Optional[RuleBasedIntentClassifier] = None,
+        dwell_detector: Optional[DwellDetector] = None,
     ) -> None:
         self.backend = backend
         self.coordinator = coordinator
@@ -69,21 +71,36 @@ class ActionDispatcher:
         self.latch_radius_px = latch_radius_px
         self.latch_timeout_s = latch_timeout_s
         self.intent_classifier = intent_classifier
+        self.dwell_detector = dwell_detector
 
         self._latched_cursor_pos: Optional[Tuple[int, int]] = None
         self._latched_time_ns: int = 0
 
-        # Subscribe to coordinator safety transitions to reset filter and intent state on suspension or disarm
+        # Subscribe to coordinator safety transitions to reset filter, intent, and dwell state on suspension or disarm
         self.coordinator.register_state_callback(self._on_safety_transition)
 
     def _on_safety_transition(self, event: StateTransitionEvent) -> None:
-        """Reset latch, filter, and intent state on suspension, disarm, or emergency stop."""
+        """Reset latch, filter, intent, and dwell state on suspension, disarm, or emergency stop."""
         if event.new_state != ControlState.ACTIVE_CONTROL:
             self._latched_cursor_pos = None
             if self.filter is not None:
                 self.filter.reset()
             if self.intent_classifier is not None:
                 self.intent_classifier.reset(reason="safety_suspension_reset")
+            if self.dwell_detector is not None:
+                self.dwell_detector.reset(reason="safety_suspension_reset")
+
+    def reset_for_camera_reconnect(self) -> None:
+        """Reset all stateful detectors, filters, and timers when camera reconnects or shuts down."""
+        self._latched_cursor_pos = None
+        self.pinch_detector.reset()
+        self.scroll_detector.reset()
+        if self.filter is not None:
+            self.filter.reset()
+        if self.intent_classifier is not None:
+            self.intent_classifier.reset(reason="camera_reconnect_reset")
+        if self.dwell_detector is not None:
+            self.dwell_detector.reset(reason="camera_reconnect_reset")
 
     def process_frame(
         self,
@@ -109,6 +126,8 @@ class ActionDispatcher:
         intent_state_str: Optional[str] = None
         intent_reason_str: str = ""
         intent_info_dict: Optional[Dict[str, Any]] = None
+        dwell_progress_val: float = 0.0
+        dwell_event = DwellEvent.NONE
 
         if hand is not None:
             # 1. Map raw coordinates to screen pixels
@@ -196,6 +215,24 @@ class ActionDispatcher:
                 intent_reason_str = intent_decision.transition_reason
                 intent_info_dict = intent_decision.decision_info
 
+            # 4c. Evaluate optional dwell selection with centralized pinch-priority arbitration
+            if self.dwell_detector is not None:
+                dwell_res = self.dwell_detector.update(
+                    timestamp_s=t_sec,
+                    cursor_pos=(cursor_x, cursor_y),
+                    has_hand=True,
+                    control_active=(
+                        current_state == ControlState.ACTIVE_CONTROL
+                        and not self.coordinator.is_in_grace_period
+                    ),
+                    pinch_event=pinch_event,
+                    pinch_pressed=self.pinch_detector.is_pressed,
+                    has_scroll=scroll_event.has_scroll,
+                    intent_state=intent_state_str,
+                )
+                dwell_event = dwell_res.event
+                dwell_progress_val = dwell_res.progress
+
             if scroll_event.has_scroll:
                 gesture_name = f"SCROLL_{'UP' if scroll_dy > 0 else 'DOWN'}"
             elif pinch_event == PinchEvent.PINCH_DOWN:
@@ -204,6 +241,8 @@ class ActionDispatcher:
                 gesture_name = "PINCH_LATCH" if self._latched_cursor_pos is not None else "PINCH_DRAG"
             elif pinch_event == PinchEvent.PINCH_UP:
                 gesture_name = "PINCH_RELEASE"
+            elif dwell_event == DwellEvent.DWELL_CLICK:
+                gesture_name = "DWELL_CLICK"
             else:
                 gesture_name = "HOVER"
 
@@ -221,11 +260,14 @@ class ActionDispatcher:
                         dispatched = True
 
                         # Handle discrete clicks and drags only if safety epoch remains valid
+                        # Centralized click arbitration: pinch onset always preempts dwell click
                         if self.coordinator.is_epoch_valid(epoch):
                             if pinch_event == PinchEvent.PINCH_DOWN:
                                 self.backend.mouse_down(MouseButton.LEFT)
                             elif pinch_event == PinchEvent.PINCH_UP:
                                 self.backend.mouse_up(MouseButton.LEFT)
+                            elif dwell_event == DwellEvent.DWELL_CLICK:
+                                self.backend.click(MouseButton.LEFT)
                 finally:
                     if not self.coordinator.finalize_dispatch(epoch):
                         current_state = self.coordinator.state
@@ -246,6 +288,10 @@ class ActionDispatcher:
                 intent_state_str = intent_decision.state.value
                 intent_reason_str = intent_decision.transition_reason
                 intent_info_dict = intent_decision.decision_info
+
+            if self.dwell_detector is not None:
+                self.dwell_detector.reset(reason="tracking_loss_reset")
+                dwell_progress_val = 0.0
 
             if self.coordinator.is_in_grace_period:
                 # Brief tracking loss within 150ms: preserve held-pinch state, suppress new movement/clicks/scroll
@@ -284,4 +330,5 @@ class ActionDispatcher:
             intent_state=intent_state_str,
             intent_transition_reason=intent_reason_str,
             intent_decision_info=intent_info_dict,
+            dwell_progress=dwell_progress_val,
         )

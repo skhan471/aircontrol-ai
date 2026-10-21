@@ -17,7 +17,16 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="AirControl AI Desktop Interface")
     parser.add_argument(
         "--preset",
-        choices=["m2_default", "baseline_raw", "m3_fixed", "m3_one_euro", "m3_pinch_aware", "m4_rule_intent"],
+        choices=[
+            "m2_default",
+            "baseline_raw",
+            "m3_fixed",
+            "m3_one_euro",
+            "m3_pinch_aware",
+            "m4_rule_intent",
+            "m4_dwell",
+            "m4_full",
+        ],
         default="m3_pinch_aware",
         help="Preset configuration (default: m3_pinch_aware)",
     )

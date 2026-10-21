@@ -24,7 +24,16 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--preset",
-        choices=["m2_default", "baseline_raw", "m3_fixed", "m3_one_euro", "m3_pinch_aware", "m4_rule_intent"],
+        choices=[
+            "m2_default",
+            "baseline_raw",
+            "m3_fixed",
+            "m3_one_euro",
+            "m3_pinch_aware",
+            "m4_rule_intent",
+            "m4_dwell",
+            "m4_full",
+        ],
         default=None,
         help="Optional ablation preset override for replay",
     )
