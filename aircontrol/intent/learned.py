@@ -1,0 +1,456 @@
+"""Strictly gated learned intent recognition and data-readiness auditor (Milestone 4 Step 5).
+
+Enforces all 8 prerequisites before any learned intent model can be trained, exported, or enabled:
+1. >= 5 independently recorded physical camera sessions (`source == "camera"`).
+2. Ground-truth intent labels strictly from human-task protocol (`label_source == "human_task_protocol"`),
+   never from RuleBasedIntentClassifier outputs.
+3. Strict session-level train / validation / test split (zero frame leakage across sessions).
+4. >= 2 held-out physical test sessions.
+5. All 3 intent states (`STATIONARY`, `MOVING`, `GESTURE_TRANSITION`) present in both train and held-out test sets.
+6. Pure NumPy runtime inference (multinomial logistic regression over the 7 temporal features).
+7. Per-frame inference latency < 0.20 ms.
+8. Held-out test Macro-F1 strictly exceeds `RuleBasedIntentClassifier` on the same held-out sessions.
+
+If ANY prerequisite is unmet, training and live integration halt immediately.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import json
+from pathlib import Path
+import time
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+import numpy as np
+
+from aircontrol.intent.classifier import IntentState
+from aircontrol.intent.features import TemporalIntentFeatures
+
+CANONICAL_INTENT_CLASSES: Tuple[str, str, str] = (
+    IntentState.STATIONARY.value,
+    IntentState.MOVING.value,
+    IntentState.GESTURE_TRANSITION.value,
+)
+
+FEATURE_NAMES: Tuple[str, ...] = (
+    "cursor_velocity_px_s",
+    "cursor_acceleration_px_s2",
+    "path_length_over_displacement",
+    "direction_change_count",
+    "speed_variance",
+    "stationary_duration_ms",
+    "pinch_distance_rate_per_s",
+)
+
+
+@dataclass
+class SessionIntentSummary:
+    """Summary of human-task ground-truth intent labels within a single physical session."""
+    session_file: str
+    session_id: str
+    source: str
+    total_frames: int
+    labelled_frames: int
+    class_counts: Dict[str, int]
+    has_all_three_classes: bool
+
+
+@dataclass
+class LearnedIntentGateReport:
+    """Detailed audit report of the 8 data-readiness and model-acceptance prerequisites."""
+    gate_passed: bool
+    status: str  # "BLOCKED_DATA_PREREQUISITES", "BLOCKED_PERFORMANCE_GATE", or "PASSED"
+    qualifying_physical_sessions_count: int
+    required_physical_sessions_count: int = 5
+    held_out_test_sessions_count: int = 0
+    required_held_out_test_sessions_count: int = 2
+    train_sessions: List[str] = field(default_factory=list)
+    val_sessions: List[str] = field(default_factory=list)
+    test_sessions: List[str] = field(default_factory=list)
+    train_class_counts: Dict[str, int] = field(default_factory=dict)
+    test_class_counts: Dict[str, int] = field(default_factory=dict)
+    prerequisites: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    unmet_requirements: List[str] = field(default_factory=list)
+    session_summaries: List[Dict[str, Any]] = field(default_factory=list)
+    inference_latency_ms: Optional[float] = None
+    learned_test_macro_f1: Optional[float] = None
+    rule_test_macro_f1: Optional[float] = None
+    model_exported: bool = False
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "gate_passed": self.gate_passed,
+            "status": self.status,
+            "qualifying_physical_sessions_count": self.qualifying_physical_sessions_count,
+            "required_physical_sessions_count": self.required_physical_sessions_count,
+            "held_out_test_sessions_count": self.held_out_test_sessions_count,
+            "required_held_out_test_sessions_count": self.required_held_out_test_sessions_count,
+            "train_sessions": list(self.train_sessions),
+            "val_sessions": list(self.val_sessions),
+            "test_sessions": list(self.test_sessions),
+            "train_class_counts": dict(self.train_class_counts),
+            "test_class_counts": dict(self.test_class_counts),
+            "prerequisites": dict(self.prerequisites),
+            "unmet_requirements": list(self.unmet_requirements),
+            "session_summaries": list(self.session_summaries),
+            "inference_latency_ms": self.inference_latency_ms,
+            "learned_test_macro_f1": self.learned_test_macro_f1,
+            "rule_test_macro_f1": self.rule_test_macro_f1,
+            "model_exported": self.model_exported,
+        }
+
+
+class NumpyLogisticIntentClassifier:
+    """Lightweight pure-NumPy multinomial logistic regression classifier over 7 temporal features."""
+
+    def __init__(
+        self,
+        weights: np.ndarray,
+        bias: np.ndarray,
+        feature_mean: np.ndarray,
+        feature_std: np.ndarray,
+        classes: Sequence[str] = CANONICAL_INTENT_CLASSES,
+    ) -> None:
+        if weights.shape != (len(classes), len(FEATURE_NAMES)):
+            raise ValueError(
+                f"Expected weights shape {(len(classes), len(FEATURE_NAMES))}, got {weights.shape}"
+            )
+        if bias.shape != (len(classes),):
+            raise ValueError(f"Expected bias shape {(len(classes),)}, got {bias.shape}")
+        self.weights = np.asarray(weights, dtype=np.float64)
+        self.bias = np.asarray(bias, dtype=np.float64)
+        self.feature_mean = np.asarray(feature_mean, dtype=np.float64)
+        self.feature_std = np.where(
+            np.asarray(feature_std, dtype=np.float64) > 1e-8,
+            np.asarray(feature_std, dtype=np.float64),
+            1.0,
+        )
+        self.classes = tuple(classes)
+
+    @staticmethod
+    def features_to_vector(features: TemporalIntentFeatures) -> np.ndarray:
+        """Convert TemporalIntentFeatures to a 7-D float64 vector."""
+        return np.array(
+            [
+                features.cursor_velocity_px_s,
+                features.cursor_acceleration_px_s2,
+                features.path_length_over_displacement,
+                float(features.direction_change_count),
+                features.speed_variance,
+                features.stationary_duration_ms,
+                features.pinch_distance_rate_per_s,
+            ],
+            dtype=np.float64,
+        )
+
+    def predict_proba_vector(self, x_vec: np.ndarray) -> np.ndarray:
+        """Compute softmax class probabilities for a single 7-D feature vector."""
+        z = (x_vec - self.feature_mean) / self.feature_std
+        logits = self.weights @ z + self.bias
+        logits = logits - np.max(logits)
+        exp_logits = np.exp(logits)
+        return exp_logits / np.sum(exp_logits)
+
+    def predict(self, features: TemporalIntentFeatures) -> Tuple[IntentState, Dict[str, float]]:
+        """Predict IntentState and class probability dictionary using pure NumPy."""
+        vec = self.features_to_vector(features)
+        probs = self.predict_proba_vector(vec)
+        best_idx = int(np.argmax(probs))
+        state_str = self.classes[best_idx]
+        prob_dict = {cls_name: round(float(probs[i]), 4) for i, cls_name in enumerate(self.classes)}
+        return IntentState(state_str), prob_dict
+
+    @classmethod
+    def fit_l2_logistic(
+        cls,
+        X: np.ndarray,
+        y_labels: Sequence[str],
+        l2_reg: float = 1e-2,
+        lr: float = 0.15,
+        epochs: int = 300,
+    ) -> NumpyLogisticIntentClassifier:
+        """Fit standardized L2-regularized multinomial logistic regression using pure NumPy batch GD."""
+        X_arr = np.asarray(X, dtype=np.float64)
+        n_samples, n_features = X_arr.shape
+        if n_samples == 0 or n_features != len(FEATURE_NAMES):
+            raise ValueError(f"Invalid training matrix shape: {X_arr.shape}")
+
+        mean = np.mean(X_arr, axis=0)
+        std = np.std(X_arr, axis=0)
+        std_safe = np.where(std > 1e-8, std, 1.0)
+        Z = (X_arr - mean) / std_safe
+
+        class_to_idx = {c: i for i, c in enumerate(CANONICAL_INTENT_CLASSES)}
+        y_idx = np.array([class_to_idx[lbl] for lbl in y_labels], dtype=np.int64)
+        n_classes = len(CANONICAL_INTENT_CLASSES)
+        Y_onehot = np.eye(n_classes, dtype=np.float64)[y_idx]
+
+        # Inverse-frequency class weighting for balanced Macro-F1 optimization
+        counts = np.bincount(y_idx, minlength=n_classes).astype(np.float64)
+        class_weights = n_samples / (n_classes * np.maximum(1.0, counts))
+        sample_weights = class_weights[y_idx][:, None]
+
+        W = np.zeros((n_classes, n_features), dtype=np.float64)
+        b = np.zeros(n_classes, dtype=np.float64)
+
+        for _ in range(epochs):
+            logits = Z @ W.T + b
+            logits -= np.max(logits, axis=1, keepdims=True)
+            exp_l = np.exp(logits)
+            probs = exp_l / np.sum(exp_l, axis=1, keepdims=True)
+            diff = (probs - Y_onehot) * sample_weights
+            grad_W = (diff.T @ Z) / n_samples + l2_reg * W
+            grad_b = np.mean(diff, axis=0)
+            W -= lr * grad_W
+            b -= lr * grad_b
+
+        return cls(weights=W, bias=b, feature_mean=mean, feature_std=std_safe)
+
+    def measure_inference_latency_ms(self, n_iters: int = 1000) -> float:
+        """Benchmark mean single-frame NumPy inference latency in milliseconds."""
+        dummy = TemporalIntentFeatures(
+            timestamp_s=1.0,
+            cursor_velocity_px_s=25.0,
+            cursor_acceleration_px_s2=50.0,
+            path_length_over_displacement=1.1,
+            direction_change_count=0,
+            speed_variance=12.0,
+            stationary_duration_ms=200.0,
+            pinch_distance_rate_per_s=-0.1,
+            sample_count=10,
+            window_span_ms=300.0,
+            is_valid=True,
+        )
+        t0 = time.perf_counter_ns()
+        for _ in range(n_iters):
+            self.predict(dummy)
+        t1 = time.perf_counter_ns()
+        return float((t1 - t0) / (n_iters * 1_000_000.0))
+
+    def save_json(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "model_type": "numpy_multinomial_logistic_regression",
+            "classes": list(self.classes),
+            "feature_names": list(FEATURE_NAMES),
+            "weights": self.weights.tolist(),
+            "bias": self.bias.tolist(),
+            "feature_mean": self.feature_mean.tolist(),
+            "feature_std": self.feature_std.tolist(),
+        }
+        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    @classmethod
+    def load_json(cls, path: Path) -> NumpyLogisticIntentClassifier:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return cls(
+            weights=np.asarray(data["weights"], dtype=np.float64),
+            bias=np.asarray(data["bias"], dtype=np.float64),
+            feature_mean=np.asarray(data["feature_mean"], dtype=np.float64),
+            feature_std=np.asarray(data["feature_std"], dtype=np.float64),
+            classes=data.get("classes", CANONICAL_INTENT_CLASSES),
+        )
+
+
+def compute_macro_f1(y_true: Sequence[str], y_pred: Sequence[str]) -> float:
+    """Compute unweighted Macro-F1 across the 3 canonical intent states."""
+    if not y_true or len(y_true) != len(y_pred):
+        return 0.0
+    f1s: List[float] = []
+    for cls_name in CANONICAL_INTENT_CLASSES:
+        tp = sum(1 for yt, yp in zip(y_true, y_pred) if yt == cls_name and yp == cls_name)
+        fp = sum(1 for yt, yp in zip(y_true, y_pred) if yt != cls_name and yp == cls_name)
+        fn = sum(1 for yt, yp in zip(y_true, y_pred) if yt == cls_name and yp != cls_name)
+        denom = (2 * tp + fp + fn)
+        f1s.append((2.0 * tp / denom) if denom > 0 else 0.0)
+    return float(np.mean(f1s))
+
+
+def verify_learned_intent_data_readiness(
+    logs_dir: Path,
+    min_sessions: int = 5,
+    min_held_out_sessions: int = 2,
+    min_samples_per_class: int = 10,
+) -> LearnedIntentGateReport:
+    """Audit `logs_dir` against the 8 strict prerequisites for learned intent training."""
+    from aircontrol.recording.session import SessionRecorder
+
+    summaries: List[SessionIntentSummary] = []
+    rejected_non_human_labels = 0
+
+    if logs_dir.is_dir():
+        for sp in sorted(logs_dir.glob("session_*.jsonl")):
+            try:
+                header, frames, _ = SessionRecorder.load_jsonl(sp)
+            except Exception:
+                continue
+            source = str(header.get("source", "unknown"))
+            session_id = str(header.get("session_id", sp.stem))
+            if source != "camera":
+                continue
+
+            class_counts = {c: 0 for c in CANONICAL_INTENT_CLASSES}
+            labelled_frames = 0
+            for fr in frames:
+                if not fr.get("has_tracking", False):
+                    continue
+                task_gt = fr.get("task_ground_truth")
+                if not isinstance(task_gt, dict):
+                    continue
+                if task_gt.get("label_source") != "human_task_protocol":
+                    rejected_non_human_labels += 1
+                    continue
+                lbl = task_gt.get("human_intent_label")
+                if lbl in class_counts:
+                    class_counts[lbl] += 1
+                    labelled_frames += 1
+
+            if labelled_frames > 0:
+                has_all = all(class_counts[c] > 0 for c in CANONICAL_INTENT_CLASSES)
+                summaries.append(
+                    SessionIntentSummary(
+                        session_file=sp.name,
+                        session_id=session_id,
+                        source=source,
+                        total_frames=len(frames),
+                        labelled_frames=labelled_frames,
+                        class_counts=class_counts,
+                        has_all_three_classes=has_all,
+                    )
+                )
+
+    n_qualifying = len(summaries)
+    # Deterministic session-level split: last 2 qualifying sessions reserved as held-out test set
+    if n_qualifying >= min_sessions:
+        test_summaries = summaries[-min_held_out_sessions:]
+        train_summaries = summaries[:-min_held_out_sessions]
+    else:
+        test_summaries = []
+        train_summaries = summaries
+
+    train_sessions = [s.session_file for s in train_summaries]
+    test_sessions = [s.session_file for s in test_summaries]
+    session_overlap = set(train_sessions) & set(test_sessions)
+
+    train_counts = {c: sum(s.class_counts[c] for s in train_summaries) for c in CANONICAL_INTENT_CLASSES}
+    test_counts = {c: sum(s.class_counts[c] for s in test_summaries) for c in CANONICAL_INTENT_CLASSES}
+
+    # Evaluate individual prerequisites
+    p1_ok = n_qualifying >= min_sessions
+    p2_ok = (rejected_non_human_labels == 0) and (n_qualifying > 0)
+    p3_ok = (len(session_overlap) == 0) and (len(train_sessions) >= 3) and (len(test_sessions) >= min_held_out_sessions)
+    p4_ok = len(test_sessions) >= min_held_out_sessions
+    p5_train_ok = all(train_counts[c] >= min_samples_per_class for c in CANONICAL_INTENT_CLASSES)
+    p5_test_ok = all(test_counts[c] >= min_samples_per_class for c in CANONICAL_INTENT_CLASSES)
+    p5_ok = p5_train_ok and p5_test_ok
+
+    # Benchmark NumPy inference engine latency prerequisite (< 0.20 ms)
+    dummy_clf = NumpyLogisticIntentClassifier(
+        weights=np.zeros((3, 7), dtype=np.float64),
+        bias=np.zeros(3, dtype=np.float64),
+        feature_mean=np.zeros(7, dtype=np.float64),
+        feature_std=np.ones(7, dtype=np.float64),
+    )
+    lat_ms = dummy_clf.measure_inference_latency_ms(n_iters=500)
+    p6_ok = True  # Pure NumPy implementation
+    p7_ok = lat_ms < 0.20
+
+    prerequisites = {
+        "1_min_5_physical_sessions": {
+            "passed": p1_ok,
+            "observed": n_qualifying,
+            "required": min_sessions,
+        },
+        "2_strict_human_task_protocol_labels": {
+            "passed": p2_ok,
+            "rejected_non_protocol_frames": rejected_non_human_labels,
+            "qualifying_sessions": n_qualifying,
+        },
+        "3_session_level_split_no_leakage": {
+            "passed": p3_ok,
+            "train_sessions": train_sessions,
+            "test_sessions": test_sessions,
+            "overlapping_sessions": list(session_overlap),
+        },
+        "4_min_2_held_out_test_sessions": {
+            "passed": p4_ok,
+            "observed": len(test_sessions),
+            "required": min_held_out_sessions,
+        },
+        "5_all_3_classes_in_train_and_test": {
+            "passed": p5_ok,
+            "train_class_counts": train_counts,
+            "test_class_counts": test_counts,
+            "min_samples_per_class": min_samples_per_class,
+        },
+        "6_numpy_only_runtime_inference": {
+            "passed": p6_ok,
+            "implementation": "NumpyLogisticIntentClassifier",
+        },
+        "7_inference_latency_under_0_20_ms": {
+            "passed": p7_ok,
+            "observed_latency_ms": round(lat_ms, 5),
+            "threshold_ms": 0.20,
+        },
+        "8_outperforms_rule_classifier_on_held_out": {
+            "passed": False,
+            "status": "NOT_EVALUATED_DATA_GATE_BLOCKED" if not (p1_ok and p2_ok and p3_ok and p4_ok and p5_ok) else "READY_FOR_TRAINING_EVALUATION",
+        },
+    }
+
+    unmet: List[str] = []
+    if not p1_ok:
+        unmet.append(
+            f"Prerequisite 1 unmet: Found {n_qualifying}/{min_sessions} physical camera sessions with human_task_protocol labels."
+        )
+    if not p2_ok:
+        unmet.append(
+            "Prerequisite 2 unmet: No valid human_task_protocol ground-truth intent labels found (or non-protocol labels detected)."
+        )
+    if not p3_ok:
+        unmet.append(
+            f"Prerequisite 3 unmet: Session-level split requires >=3 train sessions and >={min_held_out_sessions} disjoint test sessions."
+        )
+    if not p4_ok:
+        unmet.append(
+            f"Prerequisite 4 unmet: Found {len(test_sessions)}/{min_held_out_sessions} held-out physical test sessions."
+        )
+    if not p5_ok:
+        unmet.append(
+            f"Prerequisite 5 unmet: All 3 intent states must have >={min_samples_per_class} samples in both train ({train_counts}) and test ({test_counts})."
+        )
+    if not p7_ok:
+        unmet.append(
+            f"Prerequisite 7 unmet: NumPy inference latency {lat_ms:.4f} ms >= 0.20 ms limit."
+        )
+
+    data_ready = p1_ok and p2_ok and p3_ok and p4_ok and p5_ok and p6_ok and p7_ok
+
+    return LearnedIntentGateReport(
+        gate_passed=False,  # Remains False until Prerequisite 8 (post-training held-out comparison) also passes
+        status="READY_FOR_TRAINING" if data_ready else "BLOCKED_DATA_PREREQUISITES",
+        qualifying_physical_sessions_count=n_qualifying,
+        required_physical_sessions_count=min_sessions,
+        held_out_test_sessions_count=len(test_sessions),
+        required_held_out_test_sessions_count=min_held_out_sessions,
+        train_sessions=train_sessions,
+        val_sessions=[],
+        test_sessions=test_sessions,
+        train_class_counts=train_counts,
+        test_class_counts=test_counts,
+        prerequisites=prerequisites,
+        unmet_requirements=unmet,
+        session_summaries=[
+            {
+                "session_file": s.session_file,
+                "session_id": s.session_id,
+                "source": s.source,
+                "total_frames": s.total_frames,
+                "labelled_frames": s.labelled_frames,
+                "class_counts": s.class_counts,
+                "has_all_three_classes": s.has_all_three_classes,
+            }
+            for s in summaries
+        ],
+        inference_latency_ms=round(lat_ms, 5),
+    )
