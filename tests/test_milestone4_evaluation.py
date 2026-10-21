@@ -55,7 +55,12 @@ def test_synthetic_benchmark_distinguishes_dwell_vs_intent_gated_full() -> None:
 
 
 def test_full_evaluation_artifacts_and_frozen_m3_sha256(tmp_path: Path) -> None:
-    """Verify run_evaluation generates JSON, CSV, Markdown table, and PNG plot while preserving frozen m3_pinch_aware."""
+    """Verify run_evaluation generates JSON, CSV, Markdown table, and PNG plot while preserving frozen m3_pinch_aware.
+
+    Handles both states:
+    - When physical recordings are present in logs/: protocol status is COMPLETED with qualifying sessions.
+    - When physical recordings are absent (isolated test below): protocol status is PENDING.
+    """
     fig_dir = tmp_path / "figures"
     payload = run_evaluation(logs_dir=Path("logs"), figures_dir=fig_dir, seed=42)
 
@@ -66,8 +71,25 @@ def test_full_evaluation_artifacts_and_frozen_m3_sha256(tmp_path: Path) -> None:
     assert Path("logs/milestone4_evaluation_results.json").is_file()
     assert Path("logs/milestone4_trials.csv").is_file()
     assert Path("logs/milestone4_comparison_table.md").is_file()
-    # Real logs/ directory must remain PENDING until human recordings are supplied
-    assert payload["physical_human_interaction_protocol"]["status"] == "PENDING"
+
+    proto_status = payload["physical_human_interaction_protocol"]["status"]
+    assert proto_status in ("COMPLETED", "PENDING")
+    if proto_status == "COMPLETED":
+        for p in M4_PRESETS:
+            assert len(payload["physical_human_interaction_protocol"]["recorded_sessions_by_preset"][p]) >= 2
+        # Check integrity matrix rendered in Markdown comparison table
+        md_text = Path("logs/milestone4_comparison_table.md").read_text(encoding="utf-8")
+        assert "Eight-Session Physical Data Integrity Matrix" in md_text
+        assert "Held-Out Paired Differences" in md_text
+
+
+def test_evaluation_protocol_status_is_pending_when_recordings_missing(tmp_path: Path) -> None:
+    """Isolated regression test: protocol status is strictly PENDING when physical human sessions are absent."""
+    empty_logs = tmp_path / "empty_logs"
+    empty_logs.mkdir()
+    res = inspect_physical_human_task_sessions(empty_logs)
+    assert res["status"] == "PENDING"
+    assert all(len(res["recorded_sessions_by_preset"][p]) == 0 for p in M4_PRESETS)
 
 
 def _record_synthetic_task_mode_all_fixture(

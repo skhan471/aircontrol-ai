@@ -146,16 +146,22 @@ class VideoCaptureThread(threading.Thread):
             cap = cv2.VideoCapture(self.config.device_index, backend)
 
             if cap.isOpened():
-                # Apply configured FOURCC (e.g. MJPG) before resolution and FPS negotiation.
-                # Do not force if hardware rejects it; read back actual negotiated format below.
+                # Apply configured FOURCC before resolution and FPS negotiation
                 req_fourcc = (self.config.fourcc or "MJPG").strip().upper()
                 if len(req_fourcc) == 4:
                     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*req_fourcc))
 
+                # Set dimensions, target FPS, and buffer size
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.config.width)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.config.height)
                 cap.set(cv2.CAP_PROP_FPS, self.config.target_fps)
                 cap.set(cv2.CAP_PROP_BUFFERSIZE, self.config.buffer_size)
+
+                # DirectShow media format pin negotiation: on Windows cv2.CAP_DSHOW, setting width/height/fps
+                # re-enumerates driver media types and silently resets FOURCC to the default YUY2 pin format.
+                # Re-applying CAP_PROP_FOURCC after dimensions and FPS ensures the requested codec (e.g. MJPG) is locked in.
+                if len(req_fourcc) == 4:
+                    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*req_fourcc))
 
                 # Configure exposure
                 if self.config.exposure is not None:

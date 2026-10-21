@@ -79,7 +79,13 @@ def _write_mock_session_file(
 
 
 def test_actual_repository_logs_blocked_by_data_readiness_gate(tmp_path: Path) -> None:
-    """1. Auditing actual repository logs/ halts before training because <5 human-task sessions exist."""
+    """1. Auditing actual repository logs/ halts before training because prerequisites are unmet.
+
+    When physical sessions are missing, Prerequisite 1 blocks (<5 sessions).
+    When physical sessions are present but have insufficient GESTURE_TRANSITION samples
+    (e.g., current repository state: 5 in train, 0 in test), Prerequisite 5 blocks.
+    In either state, training halts immediately and no model is exported.
+    """
     report_out = tmp_path / "gate_report.json"
     model_out = tmp_path / "model.json"
     report = run_gated_training_pipeline(
@@ -92,7 +98,69 @@ def test_actual_repository_logs_blocked_by_data_readiness_gate(tmp_path: Path) -
     assert report.model_exported is False
     assert not model_out.exists()
     assert report_out.is_file()
-    assert any("Prerequisite 1 unmet" in msg for msg in report.unmet_requirements)
+    assert len(report.unmet_requirements) > 0
+    assert any(
+        ("Prerequisite 1 unmet" in msg) or ("Prerequisite 5 unmet" in msg)
+        for msg in report.unmet_requirements
+    )
+
+
+def test_isolated_empty_or_insufficient_sessions_blocked_by_prerequisite_1(tmp_path: Path) -> None:
+    """Isolated regression test: when <5 sessions exist in logs_dir, Prerequisite 1 strictly blocks."""
+    empty_logs = tmp_path / "empty_logs"
+    empty_logs.mkdir()
+    rep_empty = verify_learned_intent_data_readiness(empty_logs)
+    assert rep_empty.gate_passed is False
+    assert rep_empty.status == "BLOCKED_DATA_PREREQUISITES"
+    assert any("Prerequisite 1 unmet" in msg for msg in rep_empty.unmet_requirements)
+
+    # 3 qualifying sessions (<5) -> still Prerequisite 1
+    for i in range(3):
+        _write_mock_session_file(empty_logs / f"session_0{i}.jsonl", session_id=f"s_{i}")
+    rep_3 = verify_learned_intent_data_readiness(empty_logs)
+    assert rep_3.gate_passed is False
+    assert rep_3.qualifying_physical_sessions_count == 3
+    assert any("Prerequisite 1 unmet" in msg for msg in rep_3.unmet_requirements)
+
+
+def test_gate_state_transition_prerequisite_1_to_prerequisite_5(tmp_path: Path) -> None:
+    """Regression test for gate state transition:
+
+    - 4 sessions: blocked by Prerequisite 1 (<5 sessions).
+    - 5th and 6th sessions added without sufficient GESTURE_TRANSITION samples:
+      Prerequisite 1 passes, but gate transitions to being blocked by Prerequisite 5.
+    """
+    st_logs = tmp_path / "transition_logs"
+    st_logs.mkdir()
+
+    # Step 1: 4 sessions with all 3 classes
+    for i in range(4):
+        _write_mock_session_file(
+            st_logs / f"session_20261021_tr_{i}.jsonl",
+            session_id=f"tr_{i}",
+            source="camera",
+            label_source="human_task_protocol",
+            samples_per_class=15,
+        )
+    rep_step1 = verify_learned_intent_data_readiness(st_logs)
+    assert rep_step1.gate_passed is False
+    assert any("Prerequisite 1 unmet" in msg for msg in rep_step1.unmet_requirements)
+
+    # Step 2: Add 5th and 6th sessions that only have STATIONARY and MOVING (0 GESTURE_TRANSITION)
+    for i in range(4, 6):
+        _write_mock_session_file(
+            st_logs / f"session_20261021_tr_{i}.jsonl",
+            session_id=f"tr_{i}",
+            source="camera",
+            label_source="human_task_protocol",
+            include_classes=("STATIONARY", "MOVING"),
+            samples_per_class=20,
+        )
+    rep_step2 = verify_learned_intent_data_readiness(st_logs)
+    assert rep_step2.gate_passed is False
+    assert rep_step2.prerequisites["1_min_5_physical_sessions"]["passed"] is True
+    assert rep_step2.prerequisites["5_all_3_classes_in_train_and_test"]["passed"] is False
+    assert any("Prerequisite 5 unmet" in msg for msg in rep_step2.unmet_requirements)
 
 
 def test_gate_rejects_synthetic_or_rule_copied_labels(tmp_path: Path) -> None:

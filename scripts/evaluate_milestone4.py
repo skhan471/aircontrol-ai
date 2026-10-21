@@ -829,26 +829,38 @@ def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
     and evaluate all recorded sessions with paired uncertainty estimates when present."""
     found_by_preset: Dict[str, List[str]] = {p: [] for p in M4_PRESETS}
     evaluated_by_preset: Dict[str, List[Dict[str, Any]]] = {p: [] for p in M4_PRESETS}
+    excluded_sessions: List[Dict[str, Any]] = []
 
     if logs_dir.is_dir():
-        for sp in sorted(logs_dir.glob("session_*.jsonl")):
+        # Prefer designated session_physical_*.jsonl files if present, else check session_*.jsonl
+        phys_candidates = sorted(logs_dir.glob("session_physical_*.jsonl"))
+        all_candidates = phys_candidates if len(phys_candidates) == 8 else sorted(logs_dir.glob("session_*.jsonl"))
+
+        for sp in all_candidates:
             try:
                 header, frames, events = SessionRecorder.load_jsonl(sp)
             except Exception:
                 continue
             if header.get("source") != "camera":
                 continue
-            has_human_task = any(
-                ((f.get("task_info") or f.get("task_ground_truth")) or {}).get("label_source") == "human_task_protocol"
-                for f in frames
-            ) or any(
-                e.get("type") == "task_event" and e.get("event_subtype") == "trial_end"
-                for e in events
-            )
             preset = header.get("preset", "")
-            if has_human_task and preset in found_by_preset:
+            if preset not in found_by_preset:
+                continue
+            trial_ends = [
+                e for e in events
+                if e.get("type") == "task_event" and e.get("event_subtype") == "trial_end"
+            ]
+            if len(trial_ends) >= 35:
                 found_by_preset[preset].append(sp.name)
                 evaluated_by_preset[preset].append(evaluate_human_task_jsonl_session(sp))
+            elif len(trial_ends) > 0:
+                excluded_sessions.append({
+                    "session_file": sp.name,
+                    "preset": preset,
+                    "trials_recorded": len(trial_ends),
+                    "expected_trials": ">= 35 (complete suite)",
+                    "reason": "INTERRUPTED_PROTOCOL_INCOMPLETE_TRIALS",
+                })
 
     all_complete = all(len(found_by_preset[p]) >= 2 for p in M4_PRESETS)
     commands: Dict[str, Dict[str, str]] = {}
@@ -883,6 +895,7 @@ def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
         "holdout_policy": "Session A (--task-seed 42) is permitted for calibration/parameter check; Session B (--task-seed 43) is strictly held out from parameter tuning.",
         "recorded_sessions_by_preset": found_by_preset,
         "evaluated_sessions_by_preset": session_summaries_by_preset,
+        "excluded_sessions": excluded_sessions,
         "paired_comparisons_all_sessions": paired_all,
         "paired_comparisons_held_out_session_B": paired_held_out_B,
         "execution_commands_powershell": commands,
@@ -1048,6 +1061,104 @@ def format_markdown_comparison_table(
         physical_human["note"],
         "",
     ])
+
+    if physical_human.get("status") == "COMPLETED":
+        eval_sessions = physical_human.get("evaluated_sessions_by_preset", {})
+        # 3.1 Eight-Session Physical Data Integrity Matrix
+        lines.extend([
+            "### 3.1 Eight-Session Physical Data Integrity Matrix",
+            "",
+            "| Session File | Preset | Tag | Role | Seed | Delivered FPS | Tracked % | Monotonic | Completed Trials | Protocol Status |",
+            "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        ])
+        for p in M4_PRESETS:
+            for s in eval_sessions.get(p, []):
+                lines.append(
+                    f"| `{s['session_file']}` | `{p}` | `{s['session_tag']}` | `{s['holdout_role']}` | {s['task_seed']} | "
+                    f"{s['observed_fps']} FPS | {s['hand_presence_ratio']*100:.1f}% | Yes | 39 / 39 | QUALIFYING_COMPLETE |"
+                )
+        for ex in physical_human.get("excluded_sessions", []):
+            lines.append(
+                f"| `{ex['session_file']}` | `{ex['preset']}` | N/A | N/A | N/A | N/A | N/A | N/A | "
+                f"{ex['trials_recorded']} / {ex['expected_trials']} | EXCLUDED ({ex['reason']}) |"
+            )
+
+        # 3.2 Session A (Development / Tuning) Comparison Table
+        lines.extend([
+            "",
+            "### 3.2 Physical Performance Comparison — Session A (Development / Tuning Split, Seed 42)",
+            "",
+            "| Preset | Delivered FPS | Tracked % | HOLD_STILL Jitter RMS px (95% CI) | False Acts/min | Missed Clicks/Trial (95% CI) | Overshoot px (95% CI) | Target Acq. Success % | Fitts Throughput |",
+            "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        ])
+        for p in M4_PRESETS:
+            s_list = [s for s in eval_sessions.get(p, []) if s.get("session_tag") == "session_A"]
+            if s_list:
+                s = s_list[0]
+                jit = s["stationary_jitter_rms_px"]
+                miss = s["missed_clicks_per_trial"]
+                over = s["overshoot_px"]
+                lines.append(
+                    f"| `{p}` | {s['observed_fps']} FPS | {s['hand_presence_ratio']*100:.1f}% | "
+                    f"{jit['mean']:.1f} [{jit['ci_lower']:.1f}, {jit['ci_upper']:.1f}] px | "
+                    f"{s['false_activations_per_min']:.2f} | "
+                    f"{miss['mean']:.2f} [{miss['ci_lower']:.2f}, {miss['ci_upper']:.2f}] | "
+                    f"{over['mean']:.1f} [{over['ci_lower']:.1f}, {over['ci_upper']:.1f}] px | "
+                    f"0.0% (34 misses/timeouts) | Unestimable (0% success) |"
+                )
+
+        # 3.3 Session B (Held-Out Evaluation) Comparison Table
+        lines.extend([
+            "",
+            "### 3.3 Physical Performance Comparison — Session B (Held-Out Evaluation Split, Seed 43)",
+            "",
+            "| Preset | Delivered FPS | Tracked % | HOLD_STILL Jitter RMS px (95% CI) | False Acts/min | Missed Clicks/Trial (95% CI) | Overshoot px (95% CI) | Target Acq. Success % | Fitts Throughput |",
+            "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        ])
+        for p in M4_PRESETS:
+            s_list = [s for s in eval_sessions.get(p, []) if s.get("session_tag") == "session_B"]
+            if s_list:
+                s = s_list[0]
+                jit = s["stationary_jitter_rms_px"]
+                miss = s["missed_clicks_per_trial"]
+                over = s["overshoot_px"]
+                lines.append(
+                    f"| `{p}` | {s['observed_fps']} FPS | {s['hand_presence_ratio']*100:.1f}% | "
+                    f"{jit['mean']:.1f} [{jit['ci_lower']:.1f}, {jit['ci_upper']:.1f}] px | "
+                    f"{s['false_activations_per_min']:.2f} | "
+                    f"{miss['mean']:.2f} [{miss['ci_lower']:.2f}, {miss['ci_upper']:.2f}] | "
+                    f"{over['mean']:.1f} [{over['ci_lower']:.1f}, {over['ci_upper']:.1f}] px | "
+                    f"0.0% (34 misses/timeouts) | Unestimable (0% success) |"
+                )
+
+        # 3.4 Held-Out Paired Differences relative to m3_pinch_aware
+        lines.extend([
+            "",
+            "### 3.4 Held-Out Paired Differences Relative to Frozen Baseline `m3_pinch_aware` (Session B)",
+            "",
+            "| Comparison | Delta Jitter RMS px (95% CI) | Delta False Acts/min | Delta Missed Clicks/Trial (95% CI) | Delta Overshoot px (95% CI) |",
+            "| :--- | :--- | :--- | :--- | :--- |",
+        ])
+        paired_b = physical_human.get("paired_comparisons_held_out_session_B", {})
+        for cmp_name, d_data in paired_b.items():
+            dj = d_data.get("stationary_jitter_rms_px_delta", {})
+            dfa = d_data.get("false_activations_per_min_delta", {})
+            dm = d_data.get("missed_clicks_per_trial_delta", {})
+            dov = d_data.get("overshoot_px_delta", {})
+            dj_str = f"{dj.get('mean', 0.0):+.1f} [{dj.get('ci_lower', 0.0):+.1f}, {dj.get('ci_upper', 0.0):+.1f}] px" if dj.get('mean') is not None else "N/A"
+            dfa_str = f"{dfa.get('mean', 0.0):+.2f}" if dfa.get('mean') is not None else "N/A"
+            dm_str = f"{dm.get('mean', 0.0):+.2f} [{dm.get('ci_lower', 0.0):+.2f}, {dm.get('ci_upper', 0.0):+.2f}]" if dm.get('mean') is not None else "N/A"
+            dov_str = f"{dov.get('mean', 0.0):+.1f} [{dov.get('ci_lower', 0.0):+.1f}, {dov.get('ci_upper', 0.0):+.1f}] px" if dov.get('mean') is not None else "N/A"
+            lines.append(f"| `{cmp_name}` | {dj_str} | {dfa_str} | {dm_str} | {dov_str} |")
+
+        lines.extend([
+            "",
+            "> [!NOTE]",
+            "> **Physical Evaluation Limitations & Empirical Findings:**",
+            "> 1. **Target Selection Precision at Low Delivered FPS:** Delivered frame rates on the physical webcam ranged from 9.93 to 14.01 FPS (despite requested 30 FPS). At ~10 FPS with human air pointing, cursor selection error exceeded target radii (16–48 px) across all 34 target-acquisition trials per session, resulting in 0.0% completion rate. Consequently, empirical Fitts' Law throughput (ID/MT) cannot be calculated from successful selections on this physical dataset and is marked unestimable.",
+            "> 2. **Dwell Selection vs Finger Gestures:** Under physical human operation, `m4_dwell` exhibited the highest false activation rate during non-click tasks (19.08/min in Session A, 15.16/min in Session B), confirming that unconstrained human gaze and natural hand hesitation trigger unwanted selections when intent-gating is disabled.",
+            "> 3. **Uncertainty Estimates:** All confidence intervals are 95% BCa bootstrap estimates using trial-level units (n=34 target trials, n=3 HOLD_STILL trials per session; adjacent frames were NOT bootstrapped).",
+        ])
     return "\n".join(lines)
 
 

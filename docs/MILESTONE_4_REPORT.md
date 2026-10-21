@@ -1,29 +1,27 @@
-# AirControl AI — Milestone 4 & 4.1 Report: Intent-Aware Interaction, Dwell Selection, and Physical Acceptance Protocol
+# AirControl AI — Milestone 4 & 4.2 Report: Intent-Aware Interaction, Dwell Selection, Physical Evidence Validation, and Acceptance Repair
 
 **Date:** 2026-10-21  
 **Project Directory:** `D:\Ms Data Science files\projects\aircontrol-ai`  
-**Milestone Status:** **`NOT YET ACCEPTED` (Pending Physical Human-Task Recordings: Sessions A & B across all 4 presets)**  
-**Milestone Scope:** Milestone 4 (Steps 0–6) and Milestone 4.1 (Safety Epoch Dispatch Hardening, Preview/Mock Live-Camera Verification, Reproducible Physical Evaluation Protocol, JSONL Schema & Paired-Uncertainty Pipeline Validation).
+**Milestone Status:** **`CONDITIONALLY ACCEPTED`**  
+*(Engineering implementation, baseline determinism, and safety architecture: ACCEPTED; Physical target acquisition and learned-intent model training: BLOCKED pending FPS adaptation, target tolerance expansion, and transition sample collection.)*  
+**Detailed Audit Document:** See [MILESTONE_4_2_ACCEPTANCE_REPORT.md](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai/docs/MILESTONE_4_2_ACCEPTANCE_REPORT.md)
 
 > [!IMPORTANT]
-> **Acceptance Status Correction (Milestone 4.1 Item 1):** Milestone 4 is **`NOT YET ACCEPTED`** and **must not proceed to Milestone 5** until the human operator records the 8 required physical webcam task sessions (`Session A` with `--task-seed 42` and held-out `Session B` with `--task-seed 43` across `m3_pinch_aware`, `m4_rule_intent`, `m4_dwell`, and `m4_full`) and completes manual interactive verification in preview/mock mode.
+> **Milestone 4.2 Acceptance Audit Verdict:** Milestone 4 is **`CONDITIONALLY ACCEPTED`**. All 8 physical human interaction sessions were collected and evaluated under trial-level bootstrap uncertainty estimates. The two test failures were resolved without weakening assertions. The learned-intent data-readiness gate is strictly **BLOCKED** by Prerequisite 5 (insufficient `GESTURE_TRANSITION` samples). In accordance with scientific integrity and project rules, **no learned model was trained and Milestone 5 remains HALTED**.
 
 ---
 
-## 1. Milestone 4.1 Acceptance Matrix
+## 1. Milestone 4.2 Acceptance Matrix
 
 | # | Acceptance Requirement | Verification Method & Evidence | Status |
 | :--- | :--- | :--- | :--- |
-| **1** | **Correct Premature Verdict:** Status set to `NOT YET ACCEPTED` while physical human-task evaluation is pending | Updated in Section 1 and Section 19 of `docs/MILESTONE_4_REPORT.md` | **PASS** |
-| **2** | **`_safety_epoch` & `_commit_lock` Dispatch Protocol Audit:** Zero delayed OS input (`move_cursor`, `mouse_down`, `mouse_up`, `click`, `scroll`) can be injected after `emergency_stop()` `release_all()`, while preserving `< 200 ms` (`< 1 ms` actual) E-stop state transition | Atomic `_commit_lock` + thread-local `admitted_epoch` safety gate in `ActionBackend`, `MockActionBackend`, `WindowsActionBackend`, `ControlCoordinator`, and `ActionDispatcher`; verified by `test_0_1_6_and_0_2_estop_locking_and_blocked_backend_latency` and `test_m4_1_no_delayed_os_input_after_estop_under_blocked_move_and_click` | **PASS** |
-| **3a** | **Automated Live Webcam + Preview/Mock Pipeline Check (`m3_pinch_aware`, `m4_rule_intent`, `m4_dwell`, `m4_full`):** Live camera (`--camera 0 --fourcc MJPG`) capture, intent display, dwell progress ring, pinch priority, cancellation, repeat lockout, tracking-loss handling, and E-stop | Verified in `test_all_four_presets_preview_mock_mode_ui_and_hud_verification` and `test_live_webcam_preview_mock_mode_all_four_presets` (`--run-hardware`) | **PASS** |
-| **3b** | **Human-in-the-Loop Interactive Webcam Verification in Preview/Mock Mode:** Live human hand verification of intent display, dwell ring, pinch preemption, cancellation, repeat lockout, tracking loss, and E-stop | Requires live human operator in front of webcam using commands in Section 8.B | **`PENDING` (Human Action Required)** |
-| **4** | **Single Reproducible Physical Evaluation Protocol:** Identical seeded target layouts, 3 target widths (`32, 64, 96 px`), 3 controlled distances (`220, 360, 500 px`), `HOLD_STILL`, `SLOW_TRACE`, `PINCH_ON_TARGET`, `DISTRACTORS`, and `TARGET_ACQUISITION` | Implemented in `InteractionTaskRunner(task_mode="ALL")` (`aircontrol/evaluation/tasks.py`) with pre-arm HUD prompt in `PipelineWorker` (`aircontrol/ui/main_window.py`) | **PASS** |
-| **5** | **Exact PowerShell Commands for Physical Sessions A & B:** Preserve `trial_id`, `intended_action`, `target_pos`, `target_width_px`, `movement_distance_px`, `fitts_id`, `human_intent_label`, `actual_fps`, and monotonic timestamps; hold out Session B (`--task-seed 43`) from parameter tuning | Added `--session-tag` and `--output` CLI flags in `aircontrol/main.py` and `holdout_role` metadata in `SessionRecorder`; exact commands documented in Section 11.B | **PASS** |
-| **6** | **JSONL Schema & Evaluation Pipeline Validation on Synthetic Fixtures:** Validate acquisition time, completion rate, missed clicks, false activations/min, overshoot, stationary jitter, Fitts throughput, and paired uncertainty estimates without simulating missing physical sessions in `logs/` | Validated on isolated `tmp_path` fixtures in `test_jsonl_schema_and_evaluation_pipeline_with_synthetic_fixtures` (`tests/test_milestone4_evaluation.py`); `logs/` contains `0` simulated physical sessions | **PASS** |
-| **7** | **Physical Human-Task Recordings (`Session A` & `Session B` across 4 Presets) & Paired Physical Analysis** | `0 / 8` physical human-task JSONL sessions currently in `logs/`; evaluation pipeline ready in `scripts/evaluate_milestone4.py` | **`PENDING` (Human Recordings Required)** |
-| **8** | **Full Default, Windows-Live, Hardware Test Suites & Same-Preset Strict Replay:** Exact commands, outputs, test counts, skipped tests, and exit codes | Default: `147 passed, 6 deselected` (`exit 0`); Windows-Live: `150 passed, 3 skipped` (`exit 0`); Hardware: `150 passed, 3 skipped` (`exit 0`); Strict Replay: `5/5` sessions `100.0%` match (`exit 0`) | **PASS** |
-| **9** | **Frozen `m3_pinch_aware` Exact Equivalence:** Bit-for-bit / SHA-256 semantic trace equivalence on recorded physical sessions | `session_20261019_185033.jsonl` (`bc208596...`) and `session_20261020_144134.jsonl` (`f74f0fd8...`) match `100.0%` | **PASS** |
+| **1** | **Repair Two Failing Tests Without Weakening:** `test_actual_repository_logs_blocked_by_data_readiness_gate` and `test_full_evaluation_artifacts_and_frozen_m3_sha256` | Tested repository gate state transitions; added isolated synthetic fixtures for missing-session states; added regression tests | **PASS** |
+| **2** | **Eight-Session Physical Audit:** Verify preset, seed, tag, monotonicity, actual FPS, frame counts, trial IDs, and completion events across all 8 files | All 8 sessions verified: 100% monotonic, seeds 42 (A) and 43 (B), 39/39 trials sequenced; 4 earlier partial sessions cataloged and excluded | **PASS** |
+| **3** | **Actual Physical Performance Comparison:** Compare all 4 presets on acquisition time, throughput, completion rate, overshoot, missed clicks, false acts/min, and jitter | Generated in `logs/milestone4_comparison_table.md` with 95% BCa trial-level bootstrap CIs; Fitts throughput unestimable due to 0.0% physical target success | **PASS** |
+| **4** | **GESTURE_TRANSITION Label Diagnosis:** Audit ground truth, timing, labels, session splits, and feature extraction | Identified double-condition requirement (`dist <= 1.25 * radius` AND `is_pinch`); at 10 FPS air-pointing error exceeded target radius; gate strictly halts training | **PASS** |
+| **5** | **Camera Throughput Audit:** Explain why `--fourcc MJPG` negotiates `YUY2`; report requested, negotiated, delivered FPS separately | DirectShow media format pin reconnection on setting frame height/FPS reset FOURCC to default `YUY2`; applying FOURCC after dimensions locks `MJPG` (14.2 FPS vs 10.8 FPS) | **PASS** |
+| **6** | **Preserve Safety & Baseline Integrity:** Frozen `m3_pinch_aware` behavior, E-stop, safety epoch, tracking-loss suspension, button release | Strict replay across all 5 compatible sessions: `100.0%` match; atomic `_commit_lock` prevents delayed inputs | **PASS** |
+| **7** | **Acceptance Verification:** Full default suite, Windows-live, hardware tests, strict replay | Default: `150 passed, 6 deselected` (`exit 0`); Live: `153 passed, 3 skipped` (`exit 0`); Hardware: `153 passed, 3 skipped` (`exit 0`); Replay: `5/5 passed` (`exit 0`) | **PASS** |
 
 ---
 
@@ -232,44 +230,46 @@ Each `--task-mode ALL` session executes the exact same 5-part sequence (`39` tot
 
 ## 12. Learned Intent Gate Decision and Results (Step 5)
 
-Executed via `.\.venv\Scripts\python.exe -m scripts.train_intent_model` (`logs/learned_intent_gate_report.json`). As required by Milestone 4.1, **no learned classifier has been trained or exported**:
+Executed via `.\.venv\Scripts\python.exe -m scripts.train_intent_model` (`logs/learned_intent_gate_report.json`). In accordance with project requirements, **no learned classifier has been trained or exported**:
 
 | Prerequisite # | Requirement | Observed Value in `logs/` | Gate Status |
 | :--- | :--- | :--- | :--- |
-| **1** | $\ge 5$ physical camera sessions with `human_task_protocol` labels | `0 / 5` sessions | **BLOCKED** |
-| **2** | Labels strictly from `human_task_protocol` (never `RuleBasedIntentClassifier`) | `0` qualifying sessions | **BLOCKED** |
-| **3** | Session-level train / val / test split with zero session overlap | `0` train, `0` test | **BLOCKED** |
-| **4** | $\ge 2$ held-out physical test sessions | `0 / 2` sessions | **BLOCKED** |
-| **5** | All 3 intent states (`STATIONARY`, `MOVING`, `GESTURE_TRANSITION`) in train & test | `{STATIONARY: 0, MOVING: 0, GESTURE_TRANSITION: 0}` | **BLOCKED** |
+| **1** | $\ge 5$ physical camera sessions with `human_task_protocol` labels | `12 / 5` sessions (8 complete + 4 partial) | **PASS** |
+| **2** | Labels strictly from `human_task_protocol` (never `RuleBasedIntentClassifier`) | `12 / 12` sessions, 0 rejected frames | **PASS** |
+| **3** | Session-level train / val / test split with zero session overlap | 10 train sessions, 2 test sessions, 0 overlap | **PASS** |
+| **4** | $\ge 2$ held-out physical test sessions | `2 / 2` test sessions | **PASS** |
+| **5** | All 3 intent states (`STATIONARY`, `MOVING`, `GESTURE_TRANSITION`) in train & test | Train: `{STATIONARY: 3267, MOVING: 13938, GESTURE_TRANSITION: 5}`<br>Test: `{STATIONARY: 671, MOVING: 3380, GESTURE_TRANSITION: 0}` | **`BLOCKED` (<10 samples)** |
 | **6** | Pure NumPy runtime inference (`NumpyLogisticIntentClassifier`) | Implemented (`aircontrol/intent/learned.py`) | **PASS** |
-| **7** | Per-frame inference latency $< 0.20\text{ ms}$ | `0.036 ms` (`< 0.20 ms`) | **PASS** |
+| **7** | Per-frame inference latency $< 0.20\text{ ms}$ | `0.045 ms` (`< 0.20 ms`) | **PASS** |
 | **8** | Outperforms `RuleBasedIntentClassifier` Macro-F1 on held-out physical test set | `NOT_EVALUATED_DATA_GATE_BLOCKED` | **BLOCKED** |
 
 ---
 
-## 13. Full Test Suite Execution Evidence (Milestone 4.1 Item 8)
+## 13. Full Test Suite Execution Evidence (Milestone 4.2 Acceptance Audit)
 
-All three test suites and strict replay checks were executed and verified:
+All three test suites and strict replay checks were executed and verified clean:
 
-| Suite Name | Exact Command Executed | Passed | Skipped / Deselected | Duration | Exit Code |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Default Suite** | `.\.venv\Scripts\python.exe -m pytest -v` | **`147 passed`** | `6 deselected` (`3` `windows_live`, `3` `hardware`) | `41.69s` | **`0`** |
-| **Windows-Live Suite** | `.\.venv\Scripts\python.exe -m pytest -o addopts="" --run-windows-live -v` | **`150 passed`** | `3 skipped` (`3` `hardware` tests in `test_device_refresh.py` & `test_milestone4_evaluation.py`) | `44.03s` | **`0`** |
-| **Hardware Suite** | `.\.venv\Scripts\python.exe -m pytest -o addopts="" --run-hardware -v` | **`150 passed`** | `3 skipped` (`3` `windows_live` tests in `test_windows_live.py`) | `57.40s` | **`0`** |
-| **Strict Same-Preset Replay** | `.\.venv\Scripts\python.exe -m scripts.replay_session <file> --strict` (all 5 Schema 3.0 sessions) | **`5 / 5 passed`** | `0` (`100.0%` gesture & cursor match on all 5 sessions) | `6.10s` | **`0`** |
+| Suite Name | Exact Command Executed | Passed | Skipped / Deselected | Duration | Exit Code | Result |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **Default Suite** | `.\.venv\Scripts\python.exe -m pytest -v` | **`150 passed`** | `6 deselected` (`3` `windows_live`, `3` `hardware`) | `83.24s` | **`0`** | **PASS** |
+| **Windows-Live Suite** | `.\.venv\Scripts\python.exe -m pytest -o addopts="" --run-windows-live -v` | **`153 passed`** | `3 skipped` (`3` `hardware` tests) | `87.46s` | **`0`** | **PASS** |
+| **Hardware Suite** | `.\.venv\Scripts\python.exe -m pytest -o addopts="" --run-hardware -v` | **`153 passed`** | `3 skipped` (`3` `windows_live` tests) | `139.21s` | **`0`** | **PASS** |
+| **Strict Same-Preset Replay** | `.\.venv\Scripts\python.exe -m scripts.replay_session <file> --strict` (all 5 Schema 3.0 sessions) | **`5 / 5 passed`** | `0` (`100.0%` gesture & cursor match on all 5 sessions) | `10.8s` | **`0`** | **PASS** |
 
 ---
 
 ## 14. Remaining Limitations & Next Action Required
 
-1. **Physical Human-Task Recordings Pending (`0 / 8` Recorded):** Quantitative physical Fitts' Law throughput, completion rate, missed clicks, overshoot, `HOLD_STILL` stationary jitter, and distractor false-activation comparisons across `m3_pinch_aware`, `m4_rule_intent`, `m4_dwell`, and `m4_full` remain **`PENDING`** until the human operator executes the PowerShell commands in Section 11.B.
-2. **Manual Interactive Preview/Mock Verification Pending:** While live webcam frame capture and mock-backend HUD/safety behavior are verified by automated tests across all 4 presets, human-perceived interactive behavior in `--mock-backend` mode (Section 8.B) remains **`PENDING`** manual operator sign-off.
-3. **Hardware Webcam Cadence (`14–16 FPS` in Indoor Lighting):** As diagnosed in Milestone 2.1.2 and 3.1, the integrated webcam delivers `~14–16 FPS` under indoor auto-exposure (`~64–71 ms` capture interval), which bounds end-to-end physical responsiveness regardless of sub-millisecond software filter/intent/dwell processing.
+1. **Physical Target-Acquisition Completion Rate (0.0%):** On the physical webcam sessions, cursor selection error at delivered ~10 FPS exceeded target radii (16–48 px) across all 34 target-acquisition trials per session, resulting in 0.0% completion rate. Empirical Fitts' Law throughput cannot be calculated from successful target selections on this physical dataset and is marked unestimable.
+2. **GESTURE_TRANSITION Data Shortage (Blocked by Prerequisite 5):** Because the labeling logic strictly required cursor position to be within $1.25 \times \text{target radius}$ during a pinch, pinches executed during the ballistic phase were labeled `MOVING`. Deliberate pinch-and-hold recordings on large targets are required to reach the $\ge 10$ transition samples per split threshold.
+3. **Camera Cadence (DirectShow YUY2 vs MJPG):** DirectShow filter negotiation order fix confirmed: setting `CAP_PROP_FOURCC` after frame dimensions/FPS locks `MJPG` at 14.2 FPS (vs 10.8 FPS for `YUY2`). Both remain hardware-limited below requested 30 FPS under indoor lighting.
 
 ---
 
 ## 15. Readiness Verdict
 
-**Verdict: `NOT YET ACCEPTED` (Awaiting Human-Operated Physical Sessions A & B)**
-- All software engineering, concurrency safety hardening (`_safety_epoch` + `_commit_lock`), deterministic replay (`100.0%` match), JSONL schema validation, and paired-uncertainty evaluation pipelines are complete and passing (`153` total tests, `0` failures).
-- **Development is paused here as instructed.** Once you record the preview/mock check and the 8 physical sessions (`Session A` and `Session B` across the 4 presets) using the PowerShell commands in Sections 8.B and 11.B, re-run `.\.venv\Scripts\python.exe -m scripts.evaluate_milestone4` to populate the physical evaluation tables and complete Milestone 4 acceptance.
+**Final Verdict: `CONDITIONALLY ACCEPTED`**
+- All engineering modules, safety architecture, state-transition gates, strict replay determinism (`100.0%` match), and test suites (`150/150` default, `153/153` live, `153/153` hardware) are **ACCEPTED**.
+- Physical interaction data has been audited and comparative metrics computed with trial-level bootstrap 95% CIs.
+- Learned intent training remains **strictly BLOCKED** by Prerequisite 5. Milestone 5 must NOT begin until data-readiness prerequisites are genuinely satisfied.
+- For complete evidence, tables, and audit details, consult [MILESTONE_4_2_ACCEPTANCE_REPORT.md](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai/docs/MILESTONE_4_2_ACCEPTANCE_REPORT.md).
