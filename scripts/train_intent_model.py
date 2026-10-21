@@ -47,7 +47,11 @@ def _extract_session_dataset(
         ts_ns = ts_dict.get("dispatch_end_ns") or ts_dict.get("capture_end_ns") or 0
         ts_s = float(ts_ns) / 1e9 if ts_ns > 0 else 0.0
         cur = fr.get("cursor_screen") or [0, 0]
-        p_dist = float(fr.get("pinch_distance", 0.50))
+        pinch_dict = fr.get("pinch")
+        if isinstance(pinch_dict, dict) and "distance" in pinch_dict:
+            p_dist = float(pinch_dict["distance"])
+        else:
+            p_dist = float(fr.get("pinch_distance", 0.50))
 
         feats = extractor.update(
             timestamp_s=ts_s,
@@ -62,7 +66,7 @@ def _extract_session_dataset(
             has_hand=has_hand,
         )
 
-        task_gt = fr.get("task_ground_truth")
+        task_gt = fr.get("task_info") or fr.get("task_ground_truth")
         if (
             has_hand
             and feats.is_valid

@@ -70,10 +70,12 @@ class TaskTrialSpec:
     outcome: Optional[str] = None  # SUCCESS, MISS, TIMEOUT, COMPLETED
     selection_pos: Optional[Tuple[int, int]] = None
     selection_error_px: Optional[float] = None
+    selection_gesture: Optional[str] = None
     max_overshoot_px: float = 0.0
     false_clicks_count: int = 0
     missed_clicks_count: int = 0
     pinch_onset_displacements_px: List[float] = field(default_factory=list)
+    trace_errors_sq: List[float] = field(default_factory=list)
     frames_total: int = 0
     frames_tracked: int = 0
     tracking_loss_episodes: int = 0
@@ -344,6 +346,11 @@ class InteractionTaskRunner:
             if trial.start_timestamp_s is not None
             else 0.0
         )
+        trace_rms_px = (
+            round(float(math.sqrt(np.mean(trial.trace_errors_sq))), 3)
+            if trial.trace_errors_sq
+            else None
+        )
         self._emit({
             "event_subtype": "trial_end",
             "task_name": trial.task_name,
@@ -352,6 +359,7 @@ class InteractionTaskRunner:
             "timestamp_s": round(timestamp_s, 6),
             "timestamp_ns": int(timestamp_s * 1e9),
             "acquisition_time_s": round(max(0.0, acq_time_s), 6),
+            "acquisition_time_ms": round(max(0.0, acq_time_s) * 1000.0, 3),
             "start_pos": list(trial.start_pos),
             "target_pos": list(trial.target_pos),
             "target_width_px": trial.target_width_px,
@@ -361,7 +369,9 @@ class InteractionTaskRunner:
             "outcome": outcome,
             "selection_pos": list(trial.selection_pos) if trial.selection_pos else None,
             "selection_error_px": round(trial.selection_error_px, 2) if trial.selection_error_px is not None else None,
+            "selection_gesture": trial.selection_gesture,
             "max_overshoot_px": round(trial.max_overshoot_px, 2),
+            "trace_rms_error_px": trace_rms_px,
             "false_clicks_count": trial.false_clicks_count,
             "missed_clicks_count": trial.missed_clicks_count,
             "frames_total": trial.frames_total,
@@ -429,6 +439,9 @@ class InteractionTaskRunner:
         dist_to_target = math.hypot(cursor_pos[0] - tx, cursor_pos[1] - ty)
         radius = trial.target_width_px / 2.0
 
+        if trial.task_name == "SLOW_TRACE" and has_hand:
+            trial.trace_errors_sq.append(dist_to_target ** 2)
+
         # Track overshoot along movement axis for target-acquisition tasks
         if trial.movement_distance_px > 1.0 and has_hand:
             sx, sy = trial.start_pos
@@ -464,6 +477,7 @@ class InteractionTaskRunner:
             else:
                 trial.selection_pos = cursor_pos
                 trial.selection_error_px = dist_to_target
+                trial.selection_gesture = gesture_name
                 if dist_to_target <= radius:
                     self._finish_trial(trial, timestamp_s, outcome="SUCCESS")
                 else:
@@ -480,6 +494,7 @@ class InteractionTaskRunner:
             "trial_index": trial.trial_index,
             "intended_action": trial.intended_action,
             "human_intent_label": human_intent_label,
+            "start_pos": list(trial.start_pos),
             "target_pos": list(trial.target_pos),
             "target_width_px": trial.target_width_px,
             "movement_distance_px": trial.movement_distance_px,

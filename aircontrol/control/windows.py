@@ -6,6 +6,7 @@ import atexit
 import ctypes
 from ctypes import wintypes
 import sys
+import threading
 from typing import Tuple
 
 from aircontrol.control.backend import ActionBackend, MouseButton
@@ -105,6 +106,8 @@ class WindowsActionBackend(ActionBackend):
 
     def __init__(self) -> None:
         init_process_dpi_awareness()
+        self._commit_lock = threading.RLock()
+        self._safety_gate = None
         self._user32 = ctypes.windll.user32
         self._held_buttons: set[MouseButton] = set()
 
@@ -167,53 +170,75 @@ class WindowsActionBackend(ActionBackend):
 
     def move_cursor(self, x: int, y: int) -> None:
         """Set absolute cursor position across virtual desktop bounds."""
-        norm_x, norm_y = self._to_normalized_virtual_coords(x, y)
-        self._send_mouse_event(
-            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-            dx=norm_x,
-            dy=norm_y,
-        )
+        with self._commit_lock:
+            if not self.is_input_permitted():
+                return
+            norm_x, norm_y = self._to_normalized_virtual_coords(x, y)
+            self._send_mouse_event(
+                MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                dx=norm_x,
+                dy=norm_y,
+            )
 
     def mouse_down(self, button: MouseButton = MouseButton.LEFT) -> None:
         """Dispatch mouse button press."""
-        self._held_buttons.add(button)
-        flag = (
-            MOUSEEVENTF_LEFTDOWN
-            if button == MouseButton.LEFT
-            else (MOUSEEVENTF_RIGHTDOWN if button == MouseButton.RIGHT else MOUSEEVENTF_MIDDLEDOWN)
-        )
-        self._send_mouse_event(flag)
+        with self._commit_lock:
+            if not self.is_input_permitted():
+                return
+            self._held_buttons.add(button)
+            flag = (
+                MOUSEEVENTF_LEFTDOWN
+                if button == MouseButton.LEFT
+                else (MOUSEEVENTF_RIGHTDOWN if button == MouseButton.RIGHT else MOUSEEVENTF_MIDDLEDOWN)
+            )
+            self._send_mouse_event(flag)
 
     def mouse_up(self, button: MouseButton = MouseButton.LEFT) -> None:
         """Dispatch mouse button release."""
-        self._held_buttons.discard(button)
-        flag = (
-            MOUSEEVENTF_LEFTUP
-            if button == MouseButton.LEFT
-            else (MOUSEEVENTF_RIGHTUP if button == MouseButton.RIGHT else MOUSEEVENTF_MIDDLEUP)
-        )
-        self._send_mouse_event(flag)
+        with self._commit_lock:
+            if not self.is_input_permitted():
+                return
+            self._held_buttons.discard(button)
+            flag = (
+                MOUSEEVENTF_LEFTUP
+                if button == MouseButton.LEFT
+                else (MOUSEEVENTF_RIGHTUP if button == MouseButton.RIGHT else MOUSEEVENTF_MIDDLEUP)
+            )
+            self._send_mouse_event(flag)
 
     def click(self, button: MouseButton = MouseButton.LEFT) -> None:
         """Dispatch discrete mouse click."""
-        self.mouse_down(button)
-        self.mouse_up(button)
+        with self._commit_lock:
+            if not self.is_input_permitted():
+                return
+            self.mouse_down(button)
+            self.mouse_up(button)
 
     def scroll(self, dx: int, dy: int) -> None:
         """Dispatch vertical and horizontal scroll wheel events."""
-        if dy != 0:
-            self._send_mouse_event(MOUSEEVENTF_WHEEL, mouse_data=int(dy * 120))
-        if dx != 0:
-            self._send_mouse_event(MOUSEEVENTF_HWHEEL, mouse_data=int(dx * 120))
+        with self._commit_lock:
+            if not self.is_input_permitted():
+                return
+            if dy != 0:
+                self._send_mouse_event(MOUSEEVENTF_WHEEL, mouse_data=int(dy * 120))
+            if dx != 0:
+                self._send_mouse_event(MOUSEEVENTF_HWHEEL, mouse_data=int(dx * 120))
 
     def release_all(self) -> None:
         """Fail-safe release of all held buttons."""
         try:
-            for btn in list(self._held_buttons):
-                self.mouse_up(btn)
-            self._held_buttons.clear()
-            # As defense in depth, issue UP flags for all standard buttons
-            self._send_mouse_event(MOUSEEVENTF_LEFTUP | MOUSEEVENTF_RIGHTUP | MOUSEEVENTF_MIDDLEUP)
-            logger.info("Safety release completed: all mouse buttons cleared.")
+            with self._commit_lock:
+                for btn in list(self._held_buttons):
+                    self._held_buttons.discard(btn)
+                    flag = (
+                        MOUSEEVENTF_LEFTUP
+                        if btn == MouseButton.LEFT
+                        else (MOUSEEVENTF_RIGHTUP if btn == MouseButton.RIGHT else MOUSEEVENTF_MIDDLEUP)
+                    )
+                    self._send_mouse_event(flag)
+                self._held_buttons.clear()
+                # As defense in depth, issue UP flags for all standard buttons
+                self._send_mouse_event(MOUSEEVENTF_LEFTUP | MOUSEEVENTF_RIGHTUP | MOUSEEVENTF_MIDDLEUP)
+                logger.info("Safety release completed: all mouse buttons cleared.")
         except Exception as e:
             logger.error(f"Error executing release_all in WindowsActionBackend: {e}")

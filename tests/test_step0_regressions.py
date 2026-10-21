@@ -263,7 +263,7 @@ class TestStep0Regressions:
 
     def test_0_1_6_and_0_2_estop_locking_and_blocked_backend_latency(self):
         """Step 0.1.6 & 0.2: Emergency-stop state transition completes < 200ms under blocked backend
-        and an in-flight mouse_down cannot leave a button held."""
+        and an in-flight mouse_down cannot inject delayed OS input or leave a button held."""
         backend = BlockingMockActionBackend(block_duration_s=0.35)
         coord = ControlCoordinator(backend=backend, initial_state=ControlState.ACTIVE_CONTROL)
         assert type(coord._lock).__name__ == "RLock" or "RLock" in str(type(coord._lock))
@@ -279,9 +279,11 @@ class TestStep0Regressions:
         p_pinch = _make_hand_packet(2, x=0.5, y=0.5, pinch_dist=0.12, ts_ns=1_033_000_000)
 
         worker_done = threading.Event()
+        worker_ae = []
 
         def run_blocked_dispatch():
-            disp.process_frame(p_pinch, timestamp_s=1.033)
+            ae = disp.process_frame(p_pinch, timestamp_s=1.033)
+            worker_ae.append(ae)
             worker_done.set()
 
         t_worker = threading.Thread(target=run_blocked_dispatch)
@@ -294,19 +296,26 @@ class TestStep0Regressions:
         t0 = time.perf_counter()
         coord.emergency_stop(trigger="concurrent_hotkey", reason="blocked_backend_test")
         t_estop_elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        events_at_estop = list(backend.events)
 
         # State transition must complete well under 200ms even though mouse_down blocks for 350ms
         assert coord.state == ControlState.EMERGENCY_STOP
         assert coord.last_state_transition_latency_ms < 200.0
         assert t_estop_elapsed_ms < 200.0
         assert coord.last_button_release_latency_ms >= coord.last_state_transition_latency_ms
+        assert events_at_estop[-1][0] == "release_all"
 
         # Wait for in-flight dispatch thread to finish
         assert worker_done.wait(timeout=2.0)
         t_worker.join(timeout=1.0)
 
-        # In-flight mouse_down completed after emergency_stop(), so finalize_dispatch must have forced release_all()!
+        # Verify NO delayed mouse_down or other OS input was injected after emergency_stop's release_all!
+        assert backend.events == events_at_estop
+        assert backend.events[-1][0] == "release_all"
         assert len(backend.held_buttons) == 0
+        assert len(worker_ae) == 1
+        assert worker_ae[0].action_dispatched is False
+        assert worker_ae[0].control_state == ControlState.EMERGENCY_STOP
 
         # Subsequent frame after emergency stop must not admit any new action
         backend.block_mouse_down = False
@@ -317,6 +326,61 @@ class TestStep0Regressions:
         assert ae_after.control_state == ControlState.EMERGENCY_STOP
         assert len(backend.events) == events_before
         assert len(backend.held_buttons) == 0
+
+    def test_m4_1_no_delayed_os_input_after_estop_under_blocked_move_and_click(self):
+        """Milestone 4.1 Item 2: Verify that when move_cursor is blocked in an in-flight worker thread
+        and emergency_stop() executes, neither the delayed move_cursor nor a subsequent mouse_down/click
+        can be injected into the backend after emergency_stop's release_all()."""
+        backend = BlockingMockActionBackend(block_duration_s=0.35)
+        coord = ControlCoordinator(backend=backend, initial_state=ControlState.ACTIVE_CONTROL)
+        disp = ActionDispatcher(backend=backend, coordinator=coord, latch_enabled=False)
+
+        # Frame 1: warm up with open hand and hold left button to verify immediate release on E-stop
+        p_open = _make_hand_packet(1, x=0.4, y=0.4, pinch_dist=0.50, ts_ns=1_000_000_000)
+        disp.process_frame(p_open, timestamp_s=1.0)
+        backend.mouse_down(MouseButton.LEFT)
+        assert MouseButton.LEFT in backend.held_buttons
+
+        # Frame 2: block inside move_cursor (with a simultaneous pinch-down ready to fire next)
+        backend.block_move = True
+        p_move_pinch = _make_hand_packet(2, x=0.7, y=0.7, pinch_dist=0.12, ts_ns=1_033_000_000)
+
+        worker_done = threading.Event()
+        worker_ae = []
+
+        def run_blocked_move():
+            ae = disp.process_frame(p_move_pinch, timestamp_s=1.033)
+            worker_ae.append(ae)
+            worker_done.set()
+
+        t_worker = threading.Thread(target=run_blocked_move)
+        t_worker.start()
+
+        assert backend.in_move_event.wait(timeout=1.0)
+        pos_before_estop = backend.cursor_pos
+
+        # Trigger E-stop while worker is stalled in move_cursor
+        t0 = time.perf_counter()
+        coord.emergency_stop(trigger="hotkey", reason="m4_1_blocked_move_audit")
+        estop_ms = (time.perf_counter() - t0) * 1000.0
+        events_at_estop = list(backend.events)
+
+        assert coord.state == ControlState.EMERGENCY_STOP
+        assert estop_ms < 200.0
+        assert len(backend.held_buttons) == 0
+        assert events_at_estop[-1][0] == "release_all"
+
+        # Wait for stalled move_cursor worker to wake up and finish
+        assert worker_done.wait(timeout=2.0)
+        t_worker.join(timeout=1.0)
+
+        # Crucial assertion: ZERO events appended after release_all, cursor did NOT jump to (0.7, 0.7),
+        # and mouse_down did NOT fire!
+        assert backend.events == events_at_estop
+        assert backend.cursor_pos == pos_before_estop
+        assert len(backend.held_buttons) == 0
+        assert worker_ae[0].action_dispatched is False
+        assert worker_ae[0].control_state == ControlState.EMERGENCY_STOP
 
     def test_0_1_7_frozen_m3_pinch_aware_exact_output_equivalence(self):
         """Step 0.1.7: Verify 100% exact semantic equivalence of frozen m3_pinch_aware on recorded sessions."""

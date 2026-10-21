@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import enum
 from abc import ABC, abstractmethod
-from typing import Tuple
+import threading
+from typing import Callable, Optional, Tuple
 
 
 class MouseButton(enum.Enum):
@@ -16,6 +17,18 @@ class MouseButton(enum.Enum):
 
 class ActionBackend(ABC):
     """Abstract interface decoupling gesture control logic from host operating system APIs."""
+
+    _commit_lock: threading.RLock
+    _safety_gate: Optional[Callable[[], bool]] = None
+
+    def set_safety_gate(self, gate: Optional[Callable[[], bool]]) -> None:
+        """Attach an atomic safety-epoch gate consulted immediately before committing OS input."""
+        self._safety_gate = gate
+
+    def is_input_permitted(self) -> bool:
+        """Return True if no safety gate is attached or if the active safety epoch permits input."""
+        gate = getattr(self, "_safety_gate", None)
+        return True if gate is None else bool(gate())
 
     @abstractmethod
     def get_screen_size(self) -> Tuple[int, int]:

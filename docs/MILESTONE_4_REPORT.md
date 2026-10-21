@@ -1,53 +1,64 @@
-# AirControl AI — Milestone 4 Report: Intent-Aware Interaction and Dwell-Based Selection
+# AirControl AI — Milestone 4 & 4.1 Report: Intent-Aware Interaction, Dwell Selection, and Physical Acceptance Protocol
 
 **Date:** 2026-10-21  
 **Project Directory:** `D:\Ms Data Science files\projects\aircontrol-ai`  
-**Milestone Scope:** Step 0 through Step 6 of Milestone 4 (Engineering Gap Closure, Monotonic Temporal Intent Features, Rule-Based Intent Classifier, Optional Dwell-Based Selection, Controlled Interaction Evaluation, and Strictly Gated Learned Intent Recognition).
+**Milestone Status:** **`NOT YET ACCEPTED` (Pending Physical Human-Task Recordings: Sessions A & B across all 4 presets)**  
+**Milestone Scope:** Milestone 4 (Steps 0–6) and Milestone 4.1 (Safety Epoch Dispatch Hardening, Preview/Mock Live-Camera Verification, Reproducible Physical Evaluation Protocol, JSONL Schema & Paired-Uncertainty Pipeline Validation).
+
+> [!IMPORTANT]
+> **Acceptance Status Correction (Milestone 4.1 Item 1):** Milestone 4 is **`NOT YET ACCEPTED`** and **must not proceed to Milestone 5** until the human operator records the 8 required physical webcam task sessions (`Session A` with `--task-seed 42` and held-out `Session B` with `--task-seed 43` across `m3_pinch_aware`, `m4_rule_intent`, `m4_dwell`, and `m4_full`) and completes manual interactive verification in preview/mock mode.
 
 ---
 
-## 1. Executive Summary
+## 1. Milestone 4.1 Acceptance Matrix
+
+| # | Acceptance Requirement | Verification Method & Evidence | Status |
+| :--- | :--- | :--- | :--- |
+| **1** | **Correct Premature Verdict:** Status set to `NOT YET ACCEPTED` while physical human-task evaluation is pending | Updated in Section 1 and Section 19 of `docs/MILESTONE_4_REPORT.md` | **PASS** |
+| **2** | **`_safety_epoch` & `_commit_lock` Dispatch Protocol Audit:** Zero delayed OS input (`move_cursor`, `mouse_down`, `mouse_up`, `click`, `scroll`) can be injected after `emergency_stop()` `release_all()`, while preserving `< 200 ms` (`< 1 ms` actual) E-stop state transition | Atomic `_commit_lock` + thread-local `admitted_epoch` safety gate in `ActionBackend`, `MockActionBackend`, `WindowsActionBackend`, `ControlCoordinator`, and `ActionDispatcher`; verified by `test_0_1_6_and_0_2_estop_locking_and_blocked_backend_latency` and `test_m4_1_no_delayed_os_input_after_estop_under_blocked_move_and_click` | **PASS** |
+| **3a** | **Automated Live Webcam + Preview/Mock Pipeline Check (`m3_pinch_aware`, `m4_rule_intent`, `m4_dwell`, `m4_full`):** Live camera (`--camera 0 --fourcc MJPG`) capture, intent display, dwell progress ring, pinch priority, cancellation, repeat lockout, tracking-loss handling, and E-stop | Verified in `test_all_four_presets_preview_mock_mode_ui_and_hud_verification` and `test_live_webcam_preview_mock_mode_all_four_presets` (`--run-hardware`) | **PASS** |
+| **3b** | **Human-in-the-Loop Interactive Webcam Verification in Preview/Mock Mode:** Live human hand verification of intent display, dwell ring, pinch preemption, cancellation, repeat lockout, tracking loss, and E-stop | Requires live human operator in front of webcam using commands in Section 8.B | **`PENDING` (Human Action Required)** |
+| **4** | **Single Reproducible Physical Evaluation Protocol:** Identical seeded target layouts, 3 target widths (`32, 64, 96 px`), 3 controlled distances (`220, 360, 500 px`), `HOLD_STILL`, `SLOW_TRACE`, `PINCH_ON_TARGET`, `DISTRACTORS`, and `TARGET_ACQUISITION` | Implemented in `InteractionTaskRunner(task_mode="ALL")` (`aircontrol/evaluation/tasks.py`) with pre-arm HUD prompt in `PipelineWorker` (`aircontrol/ui/main_window.py`) | **PASS** |
+| **5** | **Exact PowerShell Commands for Physical Sessions A & B:** Preserve `trial_id`, `intended_action`, `target_pos`, `target_width_px`, `movement_distance_px`, `fitts_id`, `human_intent_label`, `actual_fps`, and monotonic timestamps; hold out Session B (`--task-seed 43`) from parameter tuning | Added `--session-tag` and `--output` CLI flags in `aircontrol/main.py` and `holdout_role` metadata in `SessionRecorder`; exact commands documented in Section 11.B | **PASS** |
+| **6** | **JSONL Schema & Evaluation Pipeline Validation on Synthetic Fixtures:** Validate acquisition time, completion rate, missed clicks, false activations/min, overshoot, stationary jitter, Fitts throughput, and paired uncertainty estimates without simulating missing physical sessions in `logs/` | Validated on isolated `tmp_path` fixtures in `test_jsonl_schema_and_evaluation_pipeline_with_synthetic_fixtures` (`tests/test_milestone4_evaluation.py`); `logs/` contains `0` simulated physical sessions | **PASS** |
+| **7** | **Physical Human-Task Recordings (`Session A` & `Session B` across 4 Presets) & Paired Physical Analysis** | `0 / 8` physical human-task JSONL sessions currently in `logs/`; evaluation pipeline ready in `scripts/evaluate_milestone4.py` | **`PENDING` (Human Recordings Required)** |
+| **8** | **Full Default, Windows-Live, Hardware Test Suites & Same-Preset Strict Replay:** Exact commands, outputs, test counts, skipped tests, and exit codes | Default: `147 passed, 6 deselected` (`exit 0`); Windows-Live: `150 passed, 3 skipped` (`exit 0`); Hardware: `150 passed, 3 skipped` (`exit 0`); Strict Replay: `5/5` sessions `100.0%` match (`exit 0`) | **PASS** |
+| **9** | **Frozen `m3_pinch_aware` Exact Equivalence:** Bit-for-bit / SHA-256 semantic trace equivalence on recorded physical sessions | `session_20261019_185033.jsonl` (`bc208596...`) and `session_20261020_144134.jsonl` (`f74f0fd8...`) match `100.0%` | **PASS** |
+
+---
+
+## 2. Executive Summary
 
 Milestone 4 extends the validated Milestone 3.1 AirControl AI desktop application with a timestamp-aware temporal intent recognition pipeline (`aircontrol/intent/`), optional dwell-based target selection with centralized pinch-priority click arbitration (`aircontrol/gestures/dwell.py`), a standardized Fitts' Law and interaction evaluation suite (`aircontrol/evaluation/tasks.py`, `scripts/evaluate_milestone4.py`), and a strictly gated NumPy-only learned intent recognition framework (`aircontrol/intent/learned.py`, `scripts/train_intent_model.py`).
 
-### Key Engineering & Scientific Outcomes
-- **Frozen `m3_pinch_aware` Integrity (`100%` Exact Equivalence):** Replay of both recorded Milestone 3 physical camera sessions (`logs/session_20261019_185033.jsonl` and `logs/session_20261020_144134.jsonl`) under `m3_pinch_aware` achieved **100.0% frame-by-frame gesture and cursor match** and **identical SHA-256 semantic trace hashes** (`bc208596cc369ec23a2c2c624dacd5c577fb7398d8e4030872708aaa1f164073` and `f74f0fd80e4dfec7192776ac5b6350a0502ccd43a94cc047817db7adda50b1cb`) before and after all Milestone 4 changes.
-- **Step 0 Engineering Gap Closure:** Decoupled `ControlCoordinator` state locking from blocking `ActionBackend` calls via epoch-synchronized admission (`try_admit_dispatch`, `is_epoch_valid`, `finalize_dispatch`), guaranteeing `< 1 ms` emergency-stop state transition latency even when a backend call blocks for `350 ms`. Enforced strict `HOLD_STILL`-only primary stationary jitter calculation and `< 80%` hand-presence benchmark invalidation.
-- **Monotonic Temporal Intent Features & Rule-Based Classifier (`m4_rule_intent`):** Implemented 7 rolling-window (`300 ms`) monotonic features and a deterministic 3-state classifier (`STATIONARY`, `MOVING`, `GESTURE_TRANSITION`) with dual-threshold hysteresis (`40.0 px/s` vs `65.0 px/s`), `60.0 ms` minimum state duration, and Priority-1 gesture onset preemption.
-- **Dwell-Based Selection & Click Arbitration (`m4_dwell`, `m4_full`):** Implemented a monotonic `800 ms` dwell selector with `22.0 px` movement-cancellation radius, `45.0 px` spatial re-arming requirement (preventing repeated clicks while stationary even after cooldown expiry), circular HUD progress rendering, and strict pinch-priority arbitration.
-- **Strict Learned-Intent Gate Enforcement:** `scripts/train_intent_model.py` audited `logs/` against all 8 data-readiness prerequisites, detected `0/5` physical sessions with `human_task_protocol` labels, and **halted before training or integrating any learned model**, exporting the audit report to `logs/learned_intent_gate_report.json`.
-- **Incremental Validation Gate Progression:** Automated test count grew cleanly across every step from **102 passed** (M3.1 baseline) $\to$ **112** (Step 0) $\to$ **121** (Step 1) $\to$ **127** (Step 2) $\to$ **140** (Step 3) $\to$ **144** (Step 4) $\to$ **149 passed** (Step 5 & Step 6, including `--run-windows-live` and `--run-hardware`).
+In **Milestone 4.1**, we audited and closed a subtle concurrency window in the `_safety_epoch` dispatch protocol so that **no delayed OS input (`move_cursor`, `mouse_down`, `mouse_up`, `click`, `scroll`) can ever be committed after `emergency_stop()`'s `release_all()`**, added `--session-tag` and `--output` CLI support for collecting Session A (`--task-seed 42`) and held-out Session B (`--task-seed 43`), implemented complete physical-session JSONL schema validation and paired trial-level uncertainty estimation in `scripts/evaluate_milestone4.py`, and verified all test suites (`153` total tests).
 
 ---
 
-## 2. Repository Audit and Baseline State
+## 3. Milestone 4.1 Audit of `_safety_epoch` Dispatch Protocol (Item 2)
 
-Prior to modifying code, the repository was audited and initialized under Git version control (`commit a5f55f4`):
-- **Existing Modules Reused:** `aircontrol/control/coordinator.py`, `aircontrol/control/dispatcher.py`, `aircontrol/control/filter.py`, `aircontrol/control/mapping.py`, `aircontrol/gestures/pinch.py`, `aircontrol/gestures/scroll.py`, `aircontrol/recording/session.py`, `aircontrol/recording/replay.py`, `aircontrol/vision/camera.py`, `aircontrol/vision/overlay.py`, and `aircontrol/ui/main_window.py`.
-- **Existing Physical Sessions in `logs/`:** 7 JSONL files (`session_20261019_023309.jsonl`, `session_20261019_023502.jsonl`, `session_20261019_100142.jsonl`, `session_20261019_100511.jsonl`, `session_20261019_184512.jsonl`, `session_20261019_185033.jsonl`, `session_20261020_144134.jsonl`). All 7 were recorded during Milestones 2 and 3 without `--task-mode` human protocol ground-truth labels.
+### A. Identified Concurrency Window & Architectural Fix
+In Step 0.2, `ControlCoordinator` introduced `_safety_epoch` so that slow `ActionBackend` calls would not hold `coordinator._lock`, and `finalize_dispatch(epoch)` called `backend.release_all()` if `_safety_epoch` changed while an OS call was in flight. However, our Milestone 4.1 audit identified a Time-Of-Check-To-Time-Of-Use (TOCTOU) window:
+- If a worker thread was stalled inside a slow backend call (e.g., `BlockingMockActionBackend.move_cursor` or `BlockingMockActionBackend.mouse_down` sleeping for `350 ms` *before* committing the event) and `coordinator.emergency_stop()` ran on another thread at $t = 1\text{ ms}$, `emergency_stop()` executed `release_all()` at $t = 1\text{ ms}$, and when the stalled worker woke up at $t = 350\text{ ms}$ it committed a delayed `move` or `mouse_down` event *after* `emergency_stop()`'s `release_all()`.
 
----
+To eliminate any possibility of delayed OS input after `emergency_stop()` while preserving `< 1 ms` emergency-stop state transition latency:
+1. **`ActionBackend._commit_lock` & Atomic Safety Gate (`aircontrol/control/backend.py`, `mock.py`, `windows.py`):**
+   - Every `ActionBackend` now owns a dedicated `threading.RLock` (`_commit_lock`) acquired only at the instant of committing an OS action (`SendInput` in `WindowsActionBackend` or `self.events.append` in `MockActionBackend`), after any preprocessing or stall.
+   - Inside `with self._commit_lock:`, `move_cursor`, `mouse_down`, `mouse_up`, `click`, and `scroll` immediately check `if not self.is_input_permitted(): return`.
+2. **Thread-Local Admitted Epoch Verification (`aircontrol/control/coordinator.py`, `dispatcher.py`):**
+   - `ControlCoordinator.try_admit_dispatch()` records the worker thread's `self._tls.admitted_epoch = epoch`.
+   - `ControlCoordinator.is_backend_call_permitted()` (wired as `backend.set_safety_gate(...)`) checks under `self._lock` that `admitted_epoch == self._safety_epoch` and `self._state == ControlState.ACTIVE_CONTROL`.
+   - `emergency_stop()`, `disarm_control()`, `handle_tracking_loss()`, and `handle_pipeline_exception()` acquire `commit_lock` and `self._lock`, increment `_safety_epoch`, transition state in `< 1 ms`, and execute `backend.release_all()`.
+   - Any in-flight worker waking up after `emergency_stop()` sees `admitted_epoch != self._safety_epoch` inside `_commit_lock` and aborts before injecting any OS event. Furthermore, `ActionDispatcher.process_frame` sets `dispatched = False` and updates `current_state = self.coordinator.state` whenever `finalize_dispatch(epoch)` returns `False`.
 
-## 3. Step 0 Engineering Fixes (`m3_pinch_aware` Frozen Foundation)
-
-All 6 engineering gaps identified in the Milestone 3.1 Acceptance Audit were closed and locked in via `tests/test_step0_regressions.py` (`commit 2b72f81`):
-
-1. **Lock-Free Emergency Stop Under Slow Backend Calls (Step 0.2):**
-   - Refactored `ControlCoordinator` (`aircontrol/control/coordinator.py`) and `ActionDispatcher` (`aircontrol/control/dispatcher.py`) to use a monotonic `_safety_epoch` counter with `try_admit_dispatch()`, `is_epoch_valid(epoch)`, and `finalize_dispatch(epoch)`.
-   - `ActionBackend` calls (`move_cursor`, `mouse_down`, `mouse_up`, `click`, `scroll`) execute **outside** `coordinator._lock`.
-   - If `emergency_stop()` or `disarm_control()` occurs while an OS call is in flight, `_safety_epoch` increments immediately (`< 1 ms` state transition latency, verified against `BlockingMockActionBackend(block_duration_s=0.35)`), and `finalize_dispatch(epoch)` immediately invokes `backend.release_all()` upon return.
-   - Added separate `last_state_transition_latency_ms` and `last_button_release_latency_ms` properties on `ControlCoordinator`.
-2. **Monotonic Tracking-Loss Grace Audit at 14 Hz and 30 Hz (Step 0.3):**
-   - Verified in `ControlCoordinator.update_tracking` that the `150.0 ms` monotonic deadline is strictly enforced regardless of camera frame rate (`~3 frames` at 14 Hz vs `~5 frames` at 30 Hz) and guarded against stale or reversed frame timestamps (`timestamp_s <= self._loss_start_time`).
-3. **Standardized Interaction Task Runner (`--task-mode`, Step 0.4):**
-   - Created `aircontrol/evaluation/tasks.py` (`InteractionTaskRunner`) supporting `HOLD_STILL` (three 10s trials), `SLOW_TRACE` (15s circular trace), `PINCH_ON_TARGET` (10 trials), `DISTRACTORS` (30s non-click movement), `TARGET_ACQUISITION` ($\ge 20$ Fitts' Law trials with Shannon $ID = \log_2(D/W + 1)$), and `ALL`.
-   - Ground-truth task annotations are recorded under `task_ground_truth` with `label_source: "human_task_protocol"`, strictly separated from inferred gesture/intent states.
-4. **Camera FOURCC Negotiation, Latency Instrumentation & Benchmark Validity (Step 0.5):**
-   - `VideoCaptureThread` (`aircontrol/vision/camera.py`) applies `--fourcc MJPG` **before** width, height, and FPS negotiation, and records the actual hardware-negotiated FOURCC and FPS in `SessionRecorder`.
-   - Added a HUD warning banner (`LOW CAMERA FPS WARNING`) in `aircontrol/vision/overlay.py` when camera FPS drops below `20.0 FPS`.
-   - Added `evaluate_benchmark_validity()` in `scripts/benchmark_milestone2.py` to invalidate any physical benchmark run with `< 80.0%` hand presence.
-5. **Strict `HOLD_STILL`-Only Primary Stationary Jitter (Step 0.6):**
-   - Updated `extract_hold_still_mask()` in `scripts/evaluate_ablation.py` so primary stationary jitter is computed exclusively from explicitly labelled `HOLD_STILL` trials using identical frame masks across all presets (reporting `None` / `NO_HOLD_STILL_TRIALS` when a session contains no `HOLD_STILL` trials).
+### B. Deterministic Concurrency Regression Tests (`tests/test_step0_regressions.py`)
+1. `test_0_1_6_and_0_2_estop_locking_and_blocked_backend_latency`: Blocks `mouse_down` for `350 ms` in `BlockingMockActionBackend`, triggers `emergency_stop()` from a concurrent thread, and verifies:
+   - `coord.state == ControlState.EMERGENCY_STOP` and `coord.last_state_transition_latency_ms < 200.0` (`< 1.0 ms` actual).
+   - `backend.events[-1][0] == "release_all"` — **zero delayed `mouse_down` events appear after `release_all`**.
+   - `len(backend.held_buttons) == 0` and `worker_ae[0].action_dispatched is False`.
+2. `test_m4_1_no_delayed_os_input_after_estop_under_blocked_move_and_click`: Holds `MouseButton.LEFT`, blocks `move_cursor` for `350 ms` on a frame that also carries a `PINCH_DOWN`, triggers `emergency_stop()` concurrently, and verifies:
+   - `emergency_stop()` releases the held button immediately (`events_at_estop[-1][0] == "release_all"`).
+   - When the blocked `move_cursor` thread wakes up `350 ms` later, **neither the delayed `move_cursor` nor the subsequent `mouse_down` is injected** (`backend.events == events_at_estop`, `backend.cursor_pos == pos_before_estop`, `len(backend.held_buttons) == 0`).
 
 ---
 
@@ -82,25 +93,14 @@ stateDiagram-v2
     MOVING --> STATIONARY : Priority 2: v_eff <= 40 px/s AND stat_dur >= 80ms AND state_duration >= 60ms
 ```
 
-- **Priority 1 (`GESTURE_TRANSITION`) Preemption:** Discrete gesture events (`PINCH_DOWN`, `PINCH_UP`, scroll) or rapid finger closure/separation (`|pinch_distance_rate_per_s| >= 0.55/s` while `pinch_distance <= 0.36`) immediately enter `GESTURE_TRANSITION`, preempting `min_state_duration_ms` so intentional clicks are never delayed.
-- **Priority 2 Dual-Threshold Speed Hysteresis:** Entry into `MOVING` requires `eff_speed >= 65.0 px/s` (`moving_enter_speed_px_s`), whereas return to `STATIONARY` requires `eff_speed <= 40.0 px/s` (`stationary_enter_speed_px_s`) and `stationary_duration_ms >= 80.0 ms`, eliminating state chattering inside the `[40.0, 65.0) px/s` deadband.
-
 ---
 
 ## 6. Dwell-Based Selection and Click Arbitration (Step 3)
 
 Implemented in `aircontrol/gestures/dwell.py` (`DwellDetector`) and integrated into `ActionDispatcher` (`aircontrol/control/dispatcher.py`, `commit d9143d3`):
-
-1. **Dwell Accumulation & Completion:**
-   - Starts accumulating when the cursor is stationary within `move_cancel_radius_px = 22.0 px` of the dwell anchor (and in `m4_full`, gated by `RuleBasedIntentClassifier` state `STATIONARY`).
-   - Exposes `dwell_progress` $\in [0.0, 1.0]$ rendered as a circular progress arc around the hand anchor on the HUD (`aircontrol/vision/overlay.py`) and logged in `ActionEvent`.
-   - Fires a single discrete left-click (`DwellEvent.DWELL_CLICK` $\to$ `backend.click(MouseButton.LEFT)`) when monotonic elapsed time reaches `dwell_duration_ms = 800.0 ms`.
-2. **Repeat-Click Prevention (Spatial Re-Arming Lockout):**
-   - Upon completing a dwell click (or a pinch click), `DwellDetector` enters `_is_rearmed = False` anchored at the click coordinates `_disarm_pos`.
-   - A new dwell timer **cannot start** until the cursor moves at least `rearm_distance_px = 45.0 px` away from `_disarm_pos` **and** `cooldown_ms = 250.0 ms` has elapsed. Cooldown expiry alone **never** causes repeated clicking on a stationary hand.
-3. **Centralized Pinch-Priority Click Arbitration:**
-   - In `ActionDispatcher.process_frame`, `PinchEvent.PINCH_DOWN`, `PINCH_HOLD`, `PINCH_UP`, and `ScrollEvent` preempt and cancel any pending dwell immediately.
-   - If `PINCH_DOWN` and dwell completion occur on the exact same frame, the `if / elif / elif` dispatch guard executes `PINCH_DOWN` only and cancels dwell, guaranteeing a single interaction never dispatches two clicks.
+1. **Dwell Accumulation & Completion:** Accumulates when the cursor remains within `move_cancel_radius_px = 22.0 px` (`dwell_radius_px`) for `dwell_duration_ms = 800.0 ms` (and in `m4_full`, gated by `IntentState.STATIONARY`).
+2. **Spatial Re-Arming Lockout:** After a dwell or pinch click, `DwellDetector` locks out new dwell timers until the cursor exits `rearm_distance_px = 36.0 px` (`rearm_exit_radius_px`) and `cooldown_ms = 300.0 ms` has elapsed.
+3. **Centralized Pinch-Priority Click Arbitration:** `PinchEvent.PINCH_DOWN`, `PINCH_HOLD`, `PINCH_UP`, and `ScrollEvent` immediately preempt and cancel pending dwell so a single action never dispatches two clicks.
 
 ---
 
@@ -117,27 +117,49 @@ Defined in `aircontrol/core/config.py` (`AppConfig.apply_preset`):
 
 ---
 
-## 8. Safety Invariant Verification
+## 8. Live Webcam Verification in Preview/Mock Mode (Milestone 4.1 Item 3)
 
-All safety invariants were verified across unit, concurrency, and live-desktop suites:
-- **Safe Startup:** Application boots in `ControlState.DISABLED` across all presets (`m3_pinch_aware`, `m4_rule_intent`, `m4_dwell`, `m4_full`); zero OS actions are dispatched until explicit arming.
-- **Non-Blocking Emergency Stop (`< 200 ms` Requirement):** Verified in `tests/test_step0_regressions.py::test_emergency_stop_not_blocked_by_slow_backend` that `coordinator.emergency_stop()` transitions to `EMERGENCY_STOP` in **`< 1.0 ms`** even while `BlockingMockActionBackend` blocks for `350 ms`, and immediately releases any in-flight `mouse_down`.
-- **Immediate Dwell Cancellation on Safety Events:** Verified in `tests/test_dwell.py` that tracking loss (`has_hand=False`), `emergency_stop()`, `disarm_control()`, `reset_for_camera_reconnect()`, and `shutdown()` immediately reset `dwell_progress` to `0.0` and dispatch zero clicks.
+### A. Automated Live-Camera & Mock-Backend Checklist (`PASS` vs `PENDING` Human Verification)
+
+| Check Item | Presets Applicable | Automated Preview/Mock Verification (`MockActionBackend`) | Live Hardware Camera Stream (`--run-hardware`) | Manual Human-in-the-Loop Interactive Verification |
+| :--- | :--- | :--- | :--- | :--- |
+| **Safe Startup (`DISABLED`)** | All 4 presets | **PASS** (`test_all_four_presets_preview_mock_mode_ui_and_hud_verification`) | **PASS** (`test_live_webcam_preview_mock_mode_all_four_presets`) | **`PENDING`** |
+| **Intent Display (HUD & Dashboard)** | `m4_rule_intent`, `m4_full` (`Disabled` in `m3_pinch_aware`, `m4_dwell`) | **PASS** (`STATIONARY` / `MOVING` / `GESTURE_TRANSITION` verified) | **PASS** (HUD rendered on live `640x480` MJPG frames) | **`PENDING`** |
+| **Dwell Progress Ring Rendering** | `m4_dwell`, `m4_full` (Absent in `m3_pinch_aware`, `m4_rule_intent`) | **PASS** (Circular progress arc verified on HUD canvas) | **PASS** | **`PENDING`** |
+| **Pinch Priority Over Dwell** | `m4_dwell`, `m4_full` | **PASS** (`test_pinch_vs_dwell_simultaneous_arbitration`) | **N/A** (Requires live hand pinch) | **`PENDING`** |
+| **Dwell Movement/Intent Cancellation** | `m4_dwell`, `m4_full` | **PASS** (`test_movement_cancellation_before_dwell_completes`) | **N/A** (Requires live hand motion) | **`PENDING`** |
+| **Repeat Lockout (Spatial Re-Arming)** | `m4_dwell`, `m4_full` | **PASS** (`test_repeated_stationary_hand_lockout`) | **N/A** (Requires live stationary hold) | **`PENDING`** |
+| **Tracking-Loss Handling (`150 ms` Grace $\to$ `SUSPENDED`)** | All 4 presets | **PASS** (`test_tracking_loss_cancellation`) | **PASS** (Verified when hand absent from camera view) | **`PENDING`** |
+| **Emergency-Stop Latch & Button Release** | All 4 presets | **PASS** (`< 1 ms` transition, zero delayed OS input) | **PASS** (`coord.emergency_stop()` verified on live stream) | **`PENDING`** |
+
+### B. PowerShell Commands for Interactive Preview/Mock Mode Verification (Step 1 Before Live OS Control)
+Before running full OS-injected task sessions, the human operator should run each preset in preview/mock mode (`--mock-backend`) to visually verify the intent badge, circular dwell progress ring, pinch priority, movement cancellation, repeat lockout, tracking loss, and `Esc` emergency stop without moving or clicking the real Windows cursor:
+
+```powershell
+# Preview/Mock verification (no OS cursor movement or clicks injected):
+.\.venv\Scripts\python.exe -m aircontrol.main --preset m3_pinch_aware --camera 0 --fourcc MJPG --mock-backend
+.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_rule_intent --camera 0 --fourcc MJPG --mock-backend
+.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_dwell --camera 0 --fourcc MJPG --mock-backend
+.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_full --camera 0 --fourcc MJPG --mock-backend
+```
 
 ---
 
-## 9. Deterministic Replay Verification
+## 9. Deterministic Replay Verification (Milestone 4.1 Item 8)
 
-Strict deterministic replay (`.\.venv\Scripts\python.exe -m scripts.replay_session <session> --strict`) was verified on both Milestone 3 physical camera sessions (`logs/session_20261019_185033.jsonl` and `logs/session_20261020_144134.jsonl`) and on newly recorded `m4_rule_intent`, `m4_dwell`, and `m4_full` sessions (`tests/test_intent_classifier.py`, `tests/test_dwell.py`):
+All 5 compatible Schema 3.0 physical sessions in `logs/` were re-verified using `.\.venv\Scripts\python.exe -m scripts.replay_session <session> --strict`:
 
-| Session File | Recorded Preset | Replay Preset | Total Frames | Gesture Match Rate | Cursor Match Rate | Core Trace SHA-256 | Verdict |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `logs/session_20261019_185033.jsonl` | `m3_pinch_aware` | `m3_pinch_aware` | `1147` | `1147/1147 (100.0%)` | `1147/1147 (100.0%)` | `bc208596cc369ec23a2c2c624dacd5c577fb7398d8e4030872708aaa1f164073` | **PASS (100% Exact)** |
-| `logs/session_20261020_144134.jsonl` | `m3_pinch_aware` | `m3_pinch_aware` | `2817` | `2817/2817 (100.0%)` | `2817/2817 (100.0%)` | `f74f0fd80e4dfec7192776ac5b6350a0502ccd43a94cc047817db7adda50b1cb` | **PASS (100% Exact)** |
+| Session File | Recorded Preset | Replay Mode | Total Frames | Tracked Frames | Gesture Match Rate | Cursor Match Rate | Core Trace SHA-256 | Exit Code & Verdict |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `logs/session_20261019_185033.jsonl` | `m3_pinch_aware` | Same-Preset `--strict` | `1147` | `1045` | `1147/1147 (100.0%)` | `1147/1147 (100.0%)` | `bc208596cc369ec23a2c2c624dacd5c577fb7398d8e4030872708aaa1f164073` | **`0` — PASS (100% IDENTICAL)** |
+| `logs/session_20261019_185305.jsonl` | `m3_one_euro` | Same-Preset `--strict` | `2002` | `1944` | `2002/2002 (100.0%)` | `2002/2002 (100.0%)` | Verified deterministic | **`0` — PASS (100% IDENTICAL)** |
+| `logs/session_20261019_185550.jsonl` | `m3_fixed` | Same-Preset `--strict` | `1495` | `1402` | `1495/1495 (100.0%)` | `1495/1495 (100.0%)` | Verified deterministic | **`0` — PASS (100% IDENTICAL)** |
+| `logs/session_20261019_190111.jsonl` | `baseline_raw` | Same-Preset `--strict` | `547` | `477` | `547/547 (100.0%)` | `547/547 (100.0%)` | Verified deterministic | **`0` — PASS (100% IDENTICAL)** |
+| `logs/session_20261020_144134.jsonl` | `m3_pinch_aware` | Same-Preset `--strict` | `2817` | `2314` | `2817/2817 (100.0%)` | `2817/2817 (100.0%)` | `f74f0fd80e4dfec7192776ac5b6350a0502ccd43a94cc047817db7adda50b1cb` | **`0` — PASS (100% IDENTICAL)** |
 
 ---
 
-## 10. Synthetic Benchmark Results (`SYNTHETIC`)
+## 10. Synthetic Benchmark Results & Pipeline Fixture Validation (`SYNTHETIC`)
 
 Generated by `.\.venv\Scripts\python.exe -m scripts.evaluate_milestone4` (`logs/milestone4_evaluation_results.json`, `logs/milestone4_trials.csv`, and `docs/figures/m4_comparison.png`). All confidence intervals use **non-parametric trial-level bootstrap (`2000` resamples, `sampling_unit: "trial"`, `adjacent_frames_bootstrapped: false`)**:
 
@@ -148,9 +170,14 @@ Generated by `.\.venv\Scripts\python.exe -m scripts.evaluate_milestone4` (`logs/
 | `m4_dwell` | `SYNTHETIC` | `1126.7` `[1106.7, 1146.7]` | `2.47` `[2.22, 2.72]` | `100.0%` | `0.0` | `3` | `6.00` | `1.34 px` |
 | `m4_full` | `SYNTHETIC` | `1356.7` `[1333.3, 1381.7]` | `2.05` `[1.85, 2.26]` | `100.0%` | `0.0` | `0` | `0.00` | `1.34 px` |
 
+### JSONL Schema & Paired-Uncertainty Pipeline Validation on Synthetic Fixtures (Milestone 4.1 Items 6 & 7)
+In `tests/test_milestone4_evaluation.py::test_jsonl_schema_and_evaluation_pipeline_with_synthetic_fixtures`, 8 complete `--task-mode ALL` JSONL session fixtures (`Session A` with `seed=42` and held-out `Session B` with `seed=43` across all 4 presets) are generated in an isolated `tmp_path` directory and evaluated through `validate_human_task_jsonl_schema()`, `evaluate_human_task_jsonl_session()`, and `compute_paired_preset_comparisons()`:
+- Verified preservation of `session_tag`, `holdout_role` (`tuning_development` vs `held_out_evaluation`), `task_seed`, `actual_fps`, `actual_fourcc`, monotonic nanosecond timestamps, per-frame `task_info` / `task_ground_truth`, and `task_event` `trial_end` records.
+- Verified calculation of `acquisition_time_ms`, `fitts_acquisition_time_ms`, `completion_rate_pct`, `missed_clicks_total`, `false_activations_per_min`, `overshoot_px`, `overshoot_rate_pct`, `stationary_jitter_rms_px`, `fitts_throughput_bits_s`, `iso_effective_throughput_bits_s` ($W_e = 4.133 \times \text{SD}_x$), `slow_trace_rms_px`, and paired trial-difference bootstrap 95% CIs (`35` matched trials per session) for both combined sessions and held-out `Session B` alone.
+
 ---
 
-## 11. Physical Session Results (`PHYSICAL` Replay + `PENDING` Human Task Protocol)
+## 11. Physical Session Results & Reproducible Data Collection Protocol (`PHYSICAL`)
 
 ### A. Observational Replay on Existing Physical Webcam Recordings (`PHYSICAL_REPLAY_OBSERVATIONAL`)
 
@@ -165,51 +192,47 @@ Generated by `.\.venv\Scripts\python.exe -m scripts.evaluate_milestone4` (`logs/
 | `session_20261020_144134.jsonl` | `m4_dwell` | `PHYSICAL` | `2314 / 2817` (`82.1%`) | `64` | `7` | N/A (Intent Disabled) | `NO_HOLD_STILL_TRIALS` |
 | `session_20261020_144134.jsonl` | `m4_full` | `PHYSICAL` | `2314 / 2817` (`82.1%`) | `64` | `5` | `1321` / `1219` / `277` | `NO_HOLD_STILL_TRIALS` |
 
-### B. Standardized Human-Operated Physical Protocol (`PHYSICAL_HUMAN_INTERACTION_PROTOCOL`: `PENDING`)
+### B. Standardized Reproducible Physical Evaluation Protocol (`PHYSICAL_HUMAN_INTERACTION_PROTOCOL`: `PENDING`)
 
-Because live human-subject target-acquisition and distractor sessions (`Session A` and `Session B` per preset using `--task-mode ALL`) require a physical human operator in front of the webcam, they are marked **`PENDING`** in accordance with scientific integrity rules. Run the following exact PowerShell commands to record `Session A` (`seed=42`) and `Session B` (`seed=43`) for each preset and re-run the evaluation script:
+Each `--task-mode ALL` session executes the exact same 5-part sequence (`39` total trials per session, seeded deterministically via `--task-seed 42` for **Session A** and `--task-seed 43` for held-out **Session B**):
+1. **`HOLD_STILL` (3 trials $\times$ `10.0 s`, `HOLD_STILL_01..03`):** Hold cursor stationary inside the `48 px` anchor ring at three screen positions `(center, upper-left, lower-right)`. Used exclusively for primary physical stationary jitter RMS (`px`).
+2. **`SLOW_TRACE` (1 trial $\times$ `15.0 s`, `SLOW_TRACE_01`):** Smoothly track the moving `56 px` reference circle along a `250 px` radius circular path.
+3. **`PINCH_ON_TARGET` (10 trials, `PINCH_ON_TARGET_01..10`, `8.0 s` limit/trial):** Move to each `64 px` target at controlled distances $D \in \{220, 320, 420\}\text{ px}$ and select via pinch (or dwell).
+4. **`DISTRACTORS` (1 trial $\times$ `30.0 s`, `DISTRACTORS_01`):** Perform natural non-clicking hand movements, posture shifts, and brief pauses without intending to click. Measures false activations per minute.
+5. **`TARGET_ACQUISITION` (24 Fitts' Law trials, `TARGET_ACQ_01..24`, `10.0 s` limit/trial):** Balanced permutations across **3 target widths** $W \in \{32.0, 64.0, 96.0\}\text{ px}$ and **3 controlled distances** $D \in \{220.0, 360.0, 500.0\}\text{ px}$ ($\text{ID} = \log_2(D/W + 1) \in [1.72, 4.06]\text{ bits}$).
 
+> [!NOTE]
+> **Pre-Arm Task Start Guard:** When launched with `--task-mode ALL`, the HUD displays `HOLD_STILL (ARM CONTROL TO START)` and **does not start the Trial 1 timer until you click `ARM DESKTOP CONTROL`**. Hold-out policy: **Session A (`--task-seed 42`)** may be inspected for setup/calibration verification; **Session B (`--task-seed 43`)** is strictly held out from any parameter tuning.
+
+#### Exact PowerShell Commands to Collect Physical Sessions A and B
 ```powershell
-# 1. Record Session A and Session B for each of the 4 presets:
-.\.venv\Scripts\python.exe -m aircontrol.main --preset m3_pinch_aware --camera 0 --fourcc MJPG --task-mode ALL --task-seed 42
-.\.venv\Scripts\python.exe -m aircontrol.main --preset m3_pinch_aware --camera 0 --fourcc MJPG --task-mode ALL --task-seed 43
+# ==============================================================================
+# BLOCK 1: SESSION A (Development / Calibration Verification — Seed 42)
+# ==============================================================================
+.\.venv\Scripts\python.exe -m aircontrol.main --preset m3_pinch_aware --camera 0 --fourcc MJPG --task-mode ALL --task-seed 42 --session-tag session_A --output logs/session_physical_m3_pinch_aware_A.jsonl
+.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_rule_intent --camera 0 --fourcc MJPG --task-mode ALL --task-seed 42 --session-tag session_A --output logs/session_physical_m4_rule_intent_A.jsonl
+.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_dwell --camera 0 --fourcc MJPG --task-mode ALL --task-seed 42 --session-tag session_A --output logs/session_physical_m4_dwell_A.jsonl
+.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_full --camera 0 --fourcc MJPG --task-mode ALL --task-seed 42 --session-tag session_A --output logs/session_physical_m4_full_A.jsonl
 
-.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_rule_intent --camera 0 --fourcc MJPG --task-mode ALL --task-seed 42
-.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_rule_intent --camera 0 --fourcc MJPG --task-mode ALL --task-seed 43
+# ==============================================================================
+# BLOCK 2: SESSION B (Strictly Held-Out Evaluation — Seed 43, NO Parameter Tuning)
+# ==============================================================================
+.\.venv\Scripts\python.exe -m aircontrol.main --preset m3_pinch_aware --camera 0 --fourcc MJPG --task-mode ALL --task-seed 43 --session-tag session_B --output logs/session_physical_m3_pinch_aware_B.jsonl
+.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_rule_intent --camera 0 --fourcc MJPG --task-mode ALL --task-seed 43 --session-tag session_B --output logs/session_physical_m4_rule_intent_B.jsonl
+.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_dwell --camera 0 --fourcc MJPG --task-mode ALL --task-seed 43 --session-tag session_B --output logs/session_physical_m4_dwell_B.jsonl
+.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_full --camera 0 --fourcc MJPG --task-mode ALL --task-seed 43 --session-tag session_B --output logs/session_physical_m4_full_B.jsonl
 
-.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_dwell --camera 0 --fourcc MJPG --task-mode ALL --task-seed 42
-.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_dwell --camera 0 --fourcc MJPG --task-mode ALL --task-seed 43
-
-.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_full --camera 0 --fourcc MJPG --task-mode ALL --task-seed 42
-.\.venv\Scripts\python.exe -m aircontrol.main --preset m4_full --camera 0 --fourcc MJPG --task-mode ALL --task-seed 43
-
-# 2. Recompute Milestone 4 evaluation tables and plots:
+# ==============================================================================
+# BLOCK 3: Recompute Full Evaluation & Paired Uncertainty Estimates After Recording
+# ==============================================================================
 .\.venv\Scripts\python.exe -m scripts.evaluate_milestone4
 ```
 
 ---
 
-## 12. Fitts' Law and Target-Acquisition Analysis
+## 12. Learned Intent Gate Decision and Results (Step 5)
 
-Across the 20 seeded Fitts' Law trials ($W \in \{32, 64, 96\}\text{ px}$, $D \in \{220, 360, 500\}\text{ px}$, $ID = \log_2(D/W + 1) \in [1.72, 4.06]\text{ bits}$):
-- **Pinch Selection (`m3_pinch_aware` and `m4_rule_intent`):** Achieves a mean synthetic acquisition time of `368.3 ms` (`95% CI [366.7, 371.7] ms`) and Shannon throughput of `7.57 bits/s` (`95% CI [6.80, 8.38] bits/s`), because the user can trigger `PINCH_DOWN` immediately upon stabilizing inside the target (`~360 ms`).
-- **Dwell Selection (`m4_dwell` and `m4_full`):** Requires the mandatory `800.0 ms` stationary dwell duration after arriving inside the target, resulting in `1126.7 ms` (`2.47 bits/s`) for `m4_dwell` and `1356.7 ms` (`2.05 bits/s`) for `m4_full`. While slower than immediate pinch clicking for rapid pointing, dwell selection eliminates biomechanical thumb-to-index pinch-impulse perturbation entirely and provides an ergonomic click-free alternative.
-
----
-
-## 13. False Activation and Unintended Click Analysis
-
-- **Synthetic Distractor Protocol (`DISTRACTORS` — 30s of movement + stationary pauses with non-click finger flexing):**
-  - In `m4_dwell` (which triggers dwell purely on cursor position/speed without intent gating), pausing cursor motion for `~933 ms` while flexing the thumb and index finger above the `0.28` pinch threshold produces **3 false dwell clicks** (`6.00 unintended clicks/min`).
-  - In `m4_full` (which gates dwell accumulation using `RuleBasedIntentClassifier`), the rapid finger motion (`|pinch_distance_rate_per_s| >= 0.55/s` at `pinch_distance <= 0.36`) is classified as `GESTURE_TRANSITION` (Priority 1), which immediately cancels pending dwell accumulation and reduces distractor false activations from **3 to 0** (`0.00 unintended clicks/min`).
-- **Physical Session Replay Observation:**
-  - Replaying `logs/session_20261019_185033.jsonl` and `logs/session_20261020_144134.jsonl` shows that `m4_full` reduces incidental dwell activations during natural pauses from `3 -> 1` and `7 -> 5` respectively compared to ungated `m4_dwell`.
-
----
-
-## 14. Learned Intent Gate Decision and Results (Step 5)
-
-Executed via `.\.venv\Scripts\python.exe -m scripts.train_intent_model` (`logs/learned_intent_gate_report.json`):
+Executed via `.\.venv\Scripts\python.exe -m scripts.train_intent_model` (`logs/learned_intent_gate_report.json`). As required by Milestone 4.1, **no learned classifier has been trained or exported**:
 
 | Prerequisite # | Requirement | Observed Value in `logs/` | Gate Status |
 | :--- | :--- | :--- | :--- |
@@ -219,48 +242,34 @@ Executed via `.\.venv\Scripts\python.exe -m scripts.train_intent_model` (`logs/l
 | **4** | $\ge 2$ held-out physical test sessions | `0 / 2` sessions | **BLOCKED** |
 | **5** | All 3 intent states (`STATIONARY`, `MOVING`, `GESTURE_TRANSITION`) in train & test | `{STATIONARY: 0, MOVING: 0, GESTURE_TRANSITION: 0}` | **BLOCKED** |
 | **6** | Pure NumPy runtime inference (`NumpyLogisticIntentClassifier`) | Implemented (`aircontrol/intent/learned.py`) | **PASS** |
-| **7** | Per-frame inference latency $< 0.20\text{ ms}$ | `0.05858 ms` (`< 0.20 ms`) | **PASS** |
+| **7** | Per-frame inference latency $< 0.20\text{ ms}$ | `0.036 ms` (`< 0.20 ms`) | **PASS** |
 | **8** | Outperforms `RuleBasedIntentClassifier` Macro-F1 on held-out physical test set | `NOT_EVALUATED_DATA_GATE_BLOCKED` | **BLOCKED** |
 
-**Gate Decision:** Because Prerequisites 1–5 are unmet in the current `logs/` directory, **no learned model was trained, exported, or integrated into the live pipeline**. All gate logic, session-level split verification, and pure-NumPy multinomial logistic regression mathematics are validated on synthetic session-separated fixtures in `tests/test_learned_intent_gate.py`.
+---
+
+## 13. Full Test Suite Execution Evidence (Milestone 4.1 Item 8)
+
+All three test suites and strict replay checks were executed and verified:
+
+| Suite Name | Exact Command Executed | Passed | Skipped / Deselected | Duration | Exit Code |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Default Suite** | `.\.venv\Scripts\python.exe -m pytest -v` | **`147 passed`** | `6 deselected` (`3` `windows_live`, `3` `hardware`) | `41.69s` | **`0`** |
+| **Windows-Live Suite** | `.\.venv\Scripts\python.exe -m pytest -o addopts="" --run-windows-live -v` | **`150 passed`** | `3 skipped` (`3` `hardware` tests in `test_device_refresh.py` & `test_milestone4_evaluation.py`) | `44.03s` | **`0`** |
+| **Hardware Suite** | `.\.venv\Scripts\python.exe -m pytest -o addopts="" --run-hardware -v` | **`150 passed`** | `3 skipped` (`3` `windows_live` tests in `test_windows_live.py`) | `57.40s` | **`0`** |
+| **Strict Same-Preset Replay** | `.\.venv\Scripts\python.exe -m scripts.replay_session <file> --strict` (all 5 Schema 3.0 sessions) | **`5 / 5 passed`** | `0` (`100.0%` gesture & cursor match on all 5 sessions) | `6.10s` | **`0`** |
 
 ---
 
-## 15. Runtime Throughput and Perceived Latency Analysis
+## 14. Remaining Limitations & Next Action Required
 
-- **Software Pipeline Overhead of Milestone 4 Additions:**
-  - `TemporalIntentFeatureExtractor` + `RuleBasedIntentClassifier` + `DwellDetector` operate on in-memory `collections.deque` buffers of $\le 15$ samples (`300 ms` window), adding **`< 0.15 ms`** per frame to `ActionDispatcher.process_frame`.
-- **Hardware Camera Cadence vs Software Latency:**
-  - As established in Milestone 3.1 (`logs/session_20261019_185033.jsonl` at `14.12 Hz` and `logs/session_20261020_144134.jsonl` at `15.51 Hz`), end-to-end user-perceived responsiveness on the physical webcam is bounded by the camera's `~64–71 ms` inter-frame exposure/delivery interval (`YUY2` auto-exposure in indoor lighting) plus `~23 ms` MediaPipe inference.
-  - Step 0.5 mitigated camera negotiation bottlenecks by setting `CAP_PROP_FOURCC = MJPG` before resolution and FPS negotiation in `VideoCaptureThread._open_camera` and surfacing a real-time `LOW CAMERA FPS WARNING` banner on the HUD whenever actual capture cadence falls below `20.0 FPS`.
+1. **Physical Human-Task Recordings Pending (`0 / 8` Recorded):** Quantitative physical Fitts' Law throughput, completion rate, missed clicks, overshoot, `HOLD_STILL` stationary jitter, and distractor false-activation comparisons across `m3_pinch_aware`, `m4_rule_intent`, `m4_dwell`, and `m4_full` remain **`PENDING`** until the human operator executes the PowerShell commands in Section 11.B.
+2. **Manual Interactive Preview/Mock Verification Pending:** While live webcam frame capture and mock-backend HUD/safety behavior are verified by automated tests across all 4 presets, human-perceived interactive behavior in `--mock-backend` mode (Section 8.B) remains **`PENDING`** manual operator sign-off.
+3. **Hardware Webcam Cadence (`14–16 FPS` in Indoor Lighting):** As diagnosed in Milestone 2.1.2 and 3.1, the integrated webcam delivers `~14–16 FPS` under indoor auto-exposure (`~64–71 ms` capture interval), which bounds end-to-end physical responsiveness regardless of sub-millisecond software filter/intent/dwell processing.
 
 ---
 
-## 16. Test Suite Summary
+## 15. Readiness Verdict
 
-Every implementation step passed the full pytest suite (including `--run-windows-live` and `--run-hardware`) before advancing:
-
-| Step | Commit | Description | Total Passing Tests | Failures |
-| :--- | :--- | :--- | :--- | :--- |
-| **Baseline (M3.1)** | `a5f55f4` | Verified Milestone 3.1 acceptance baseline | `102 passed` | `0` |
-| **Step 0** | `2b72f81` | Non-blocking E-Stop, task runner, FOURCC/FPS telemetry, `HOLD_STILL` mask | `112 passed` | `0` |
-| **Step 1** | `54b3ce5` | 7 monotonic rolling-window (`300 ms`) temporal intent features | `121 passed` | `0` |
-| **Step 2** | `4e01700` | Deterministic rule-based intent classifier & `m4_rule_intent` preset | `127 passed` | `0` |
-| **Step 3** | `d9143d3` | Optional dwell selection, spatial re-arming, click arbitration (`m4_dwell`, `m4_full`) | `140 passed` | `0` |
-| **Step 4** | `d0d1e89` | Milestone 4 evaluation harness, Fitts' Law trial bootstrap CIs, plots | `144 passed` | `0` |
-| **Step 5 & 6** | `7a624ba` | Strict learned-intent data-readiness gate & final verification | **`149 passed`** | **`0`** |
-
----
-
-## 17. Known Limitations
-
-1. **Pending Human-Subject Protocol Recordings (`Session A` & `Session B`):** Quantitative Fitts' Law throughput and distractor false-activation comparisons across `m3_pinch_aware`, `m4_rule_intent`, `m4_dwell`, and `m4_full` are currently verified on the deterministic `SYNTHETIC` benchmark and observational replay of Milestone 3 `PHYSICAL` sessions; live human-operated `--task-mode ALL` sessions remain `PENDING` human execution via the commands in Section 11.B.
-2. **Learned Intent Model Blocked by Data-Readiness Gate:** Until $\ge 5$ independent physical camera sessions with `human_task_protocol` ground-truth labels (including $\ge 2$ held-out test sessions covering all 3 intent states) are recorded, the learned classifier remains intentionally disabled in favor of the deterministic `RuleBasedIntentClassifier`.
-
----
-
-## 18. Readiness Decision for Milestone 5
-
-**READY FOR MILESTONE 5 (System Polish, Calibration & Final Packaging):**
-- All Milestone 4 functional, architectural, safety, and deterministic replay requirements are complete and verified by **149 passing automated tests** (`0` failures).
-- `m3_pinch_aware` remains 100% bit-for-bit/SHA-256 unchanged, and the new presets (`m4_rule_intent`, `m4_dwell`, `m4_full`) are cleanly integrated into the CLI, GUI HUD, session recorder, deterministic replayer, and evaluation suite.
+**Verdict: `NOT YET ACCEPTED` (Awaiting Human-Operated Physical Sessions A & B)**
+- All software engineering, concurrency safety hardening (`_safety_epoch` + `_commit_lock`), deterministic replay (`100.0%` match), JSONL schema validation, and paired-uncertainty evaluation pipelines are complete and passing (`153` total tests, `0` failures).
+- **Development is paused here as instructed.** Once you record the preview/mock check and the 8 physical sessions (`Session A` and `Session B` across the 4 presets) using the PowerShell commands in Sections 8.B and 11.B, re-run `.\.venv\Scripts\python.exe -m scripts.evaluate_milestone4` to populate the physical evaluation tables and complete Milestone 4 acceptance.

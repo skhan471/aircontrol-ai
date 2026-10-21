@@ -138,14 +138,27 @@ class PipelineWorker(QThread):
                             PinchEvent.PINCH_HOLD,
                             PinchEvent.PINCH_UP,
                         )
-                        task_info, task_overlay = self.task_runner.step(
-                            timestamp_s=action_event.timestamp_ns / 1e9,
-                            cursor_pos=action_event.cursor_pos,
-                            has_hand=landmark_packet.has_hand,
-                            gesture_name=action_event.gesture_name,
-                            action_dispatched=action_event.action_dispatched,
-                            is_pinch_transition=is_pinch_trans,
-                        )
+                        if self.task_runner._started or self.coordinator.state == ControlState.ACTIVE_CONTROL:
+                            task_info, task_overlay = self.task_runner.step(
+                                timestamp_s=action_event.timestamp_ns / 1e9,
+                                cursor_pos=action_event.cursor_pos,
+                                has_hand=landmark_packet.has_hand,
+                                gesture_name=action_event.gesture_name,
+                                action_dispatched=action_event.action_dispatched,
+                                is_pinch_transition=is_pinch_trans,
+                            )
+                        elif self.task_runner.current_trial is not None:
+                            tr0 = self.task_runner.current_trial
+                            task_overlay = {
+                                "task_name": f"{tr0.task_name} (ARM CONTROL TO START)",
+                                "trial_id": tr0.trial_id,
+                                "trial_progress": f"1/{len(self.task_runner.trials)}",
+                                "target_pos": tr0.target_pos,
+                                "target_width_px": tr0.target_width_px,
+                                "screen_size": self.task_runner.screen_size,
+                                "remaining_s": tr0.duration_limit_s,
+                                "intended_action": tr0.intended_action,
+                            }
                     t_loop_end_ns = time.perf_counter_ns()
                     loop_ms = (t_loop_end_ns - t_loop_start_ns) / 1_000_000.0
                     if self.recorder is not None:
@@ -243,11 +256,15 @@ class MainWindow(QMainWindow):
         action_backend: Optional[ActionBackend] = None,
         task_mode: Optional[str] = None,
         task_seed: int = 42,
+        session_tag: Optional[str] = None,
+        output_path: Optional[Path] = None,
     ) -> None:
         super().__init__()
         self.config = config or AppConfig()
         self.task_mode = task_mode
         self.task_seed = task_seed
+        self.session_tag = session_tag
+        self.output_path = output_path
         self.setWindowTitle(f"AirControl AI — Touchless Air-Mouse (Milestone 4: {self.config.preset})")
         self.resize(1100, 740)
         self.setMinimumSize(800, 560)
@@ -336,7 +353,11 @@ class MainWindow(QMainWindow):
         )
         self.recorder = SessionRecorder(
             config=self.config,
+            file_path=self.output_path,
             actual_fourcc=self.config.camera.fourcc,
+            session_tag=self.session_tag,
+            task_mode=self.task_mode,
+            task_seed=self.task_seed if self.task_mode else None,
         )
         self.coordinator.register_state_callback(self.recorder.record_state_transition)
 

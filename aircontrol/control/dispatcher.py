@@ -247,17 +247,19 @@ class ActionDispatcher:
                 gesture_name = "HOVER"
 
             # 5. Gated OS input dispatch (epoch-synchronized so slow OS calls never hold coordinator lock
-            # and in-flight actions cannot leave buttons held after emergency stop)
+            # and in-flight actions cannot inject delayed OS input after emergency-stop release)
             admitted, epoch, current_state = self.coordinator.try_admit_dispatch()
             if admitted:
                 try:
                     if scroll_event.has_scroll:
-                        self.backend.scroll(dx=0, dy=scroll_dy)
-                        dispatched = True
+                        if self.coordinator.is_epoch_valid(epoch):
+                            self.backend.scroll(dx=0, dy=scroll_dy)
+                            dispatched = self.coordinator.is_epoch_valid(epoch)
                     else:
                         # Move cursor
-                        self.backend.move_cursor(cursor_x, cursor_y)
-                        dispatched = True
+                        if self.coordinator.is_epoch_valid(epoch):
+                            self.backend.move_cursor(cursor_x, cursor_y)
+                            dispatched = self.coordinator.is_epoch_valid(epoch)
 
                         # Handle discrete clicks and drags only if safety epoch remains valid
                         # Centralized click arbitration: pinch onset always preempts dwell click
@@ -268,8 +270,10 @@ class ActionDispatcher:
                                 self.backend.mouse_up(MouseButton.LEFT)
                             elif dwell_event == DwellEvent.DWELL_CLICK:
                                 self.backend.click(MouseButton.LEFT)
+                            dispatched = self.coordinator.is_epoch_valid(epoch)
                 finally:
                     if not self.coordinator.finalize_dispatch(epoch):
+                        dispatched = False
                         current_state = self.coordinator.state
         else:
             # Tracking lost
@@ -306,10 +310,12 @@ class ActionDispatcher:
                 admitted, epoch, current_state = self.coordinator.try_admit_dispatch(allow_grace_release=True)
                 if pinch_evt == PinchEvent.PINCH_UP and admitted:
                     try:
-                        self.backend.mouse_up(MouseButton.LEFT)
-                        dispatched = True
+                        if self.coordinator.is_epoch_valid(epoch):
+                            self.backend.mouse_up(MouseButton.LEFT)
+                            dispatched = self.coordinator.is_epoch_valid(epoch)
                     finally:
                         if not self.coordinator.finalize_dispatch(epoch):
+                            dispatched = False
                             current_state = self.coordinator.state
 
         return ActionEvent(

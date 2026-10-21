@@ -459,9 +459,377 @@ def evaluate_physical_replay_sessions(logs_dir: Path) -> Dict[str, Any]:
     return results
 
 
+def validate_human_task_jsonl_schema(
+    header: Dict[str, Any],
+    frames: List[Dict[str, Any]],
+    events: List[Dict[str, Any]],
+) -> Tuple[bool, List[str]]:
+    """Validate that a recorded task-protocol JSONL file preserves all required schema fields."""
+    errors: List[str] = []
+
+    if header.get("type") != "session_header":
+        errors.append("Missing or invalid session_header record.")
+    for req_hdr in ("preset", "source", "actual_fps", "actual_fourcc", "camera_resolution"):
+        if req_hdr not in header or header.get(req_hdr) is None:
+            errors.append(f"Header missing required field '{req_hdr}'.")
+
+    if not frames:
+        errors.append("No frame records found in JSONL session.")
+    else:
+        prev_ts_ns = -1
+        task_frames_checked = 0
+        for idx, fr in enumerate(frames):
+            ts_dict = fr.get("timestamps") or {}
+            ts_ns = ts_dict.get("dispatch_end_ns") or ts_dict.get("capture_end_ns")
+            if ts_ns is None:
+                errors.append(f"Frame {idx} missing monotonic timestamp.")
+                break
+            if int(ts_ns) < prev_ts_ns:
+                errors.append(f"Frame {idx} violates monotonic timestamp ordering ({ts_ns} < {prev_ts_ns}).")
+                break
+            prev_ts_ns = int(ts_ns)
+
+            t_info = fr.get("task_info") or fr.get("task_ground_truth")
+            if isinstance(t_info, dict):
+                task_frames_checked += 1
+                for req_f in (
+                    "label_source",
+                    "task_name",
+                    "trial_id",
+                    "intended_action",
+                    "human_intent_label",
+                    "target_pos",
+                    "target_width_px",
+                    "movement_distance_px",
+                    "fitts_id",
+                ):
+                    if req_f not in t_info:
+                        errors.append(f"Frame {idx} task_info missing '{req_f}'.")
+                        break
+                if t_info.get("label_source") != "human_task_protocol":
+                    errors.append(f"Frame {idx} has invalid label_source '{t_info.get('label_source')}'.")
+                    break
+        if task_frames_checked == 0:
+            errors.append("No frames contain human_task_protocol task_info annotations.")
+
+    trial_ends = [
+        e for e in events
+        if e.get("type") == "task_event" and e.get("event_subtype") == "trial_end"
+    ]
+    if not trial_ends:
+        errors.append("No task_event trial_end records found in JSONL session.")
+    else:
+        for te in trial_ends:
+            for req_e in (
+                "label_source",
+                "task_name",
+                "trial_id",
+                "intended_action",
+                "target_pos",
+                "target_width_px",
+                "movement_distance_px",
+                "fitts_id",
+                "outcome",
+                "acquisition_time_s",
+            ):
+                if req_e not in te:
+                    errors.append(f"trial_end event '{te.get('trial_id')}' missing '{req_e}'.")
+                    break
+
+    return (len(errors) == 0), errors
+
+
+def evaluate_human_task_jsonl_session(session_path: Path) -> Dict[str, Any]:
+    """Parse and evaluate a single --task-mode JSONL session file.
+
+    Calculates:
+    - acquisition_time_ms (TARGET_ACQUISITION & PINCH_ON_TARGET)
+    - completion_rate_pct
+    - missed_clicks_total & missed_clicks_per_trial
+    - false_activations_total & false_activations_per_min (during HOLD_STILL, SLOW_TRACE, DISTRACTORS)
+    - overshoot_px & overshoot_rate_pct
+    - stationary_jitter_rms_px (strictly from HOLD_STILL trials)
+    - fitts_throughput_bits_s (per-trial ID/MT and ISO 9241-9 effective ID_e/MT)
+    - slow_trace_rms_px
+    """
+    header, frames, events = SessionRecorder.load_jsonl(session_path)
+    schema_valid, schema_errors = validate_human_task_jsonl_schema(header, frames, events)
+
+    preset = str(header.get("preset", "unknown"))
+    source = str(header.get("source", "unknown"))
+    task_seed = header.get("task_seed")
+    session_tag = header.get("session_tag")
+    if not session_tag:
+        if task_seed == 42 or "_A" in session_path.stem:
+            session_tag = "session_A"
+        elif task_seed == 43 or "_B" in session_path.stem:
+            session_tag = "session_B"
+        else:
+            session_tag = session_path.stem
+    holdout_role = header.get("holdout_role") or (
+        "held_out_evaluation" if ("B" in str(session_tag).upper() or task_seed == 43) else "tuning_development"
+    )
+
+    # Observed frame rate from monotonic timestamps
+    observed_fps = float(header.get("actual_fps", 0.0) or 0.0)
+    if len(frames) >= 2:
+        t0_ns = (frames[0].get("timestamps") or {}).get("dispatch_end_ns") or 0
+        t1_ns = (frames[-1].get("timestamps") or {}).get("dispatch_end_ns") or 0
+        span_s = (int(t1_ns) - int(t0_ns)) / 1e9
+        if span_s > 0:
+            observed_fps = (len(frames) - 1) / span_s
+
+    tracked_frames = sum(1 for f in frames if f.get("has_tracking", False))
+    hand_presence_ratio = (tracked_frames / len(frames)) if frames else 0.0
+
+    # Group tracked cursor positions by trial_id for HOLD_STILL stationary jitter calculation
+    positions_by_trial: Dict[str, List[Tuple[float, float]]] = {}
+    for fr in frames:
+        if not fr.get("has_tracking", False):
+            continue
+        t_info = fr.get("task_info") or fr.get("task_ground_truth")
+        if not isinstance(t_info, dict):
+            continue
+        tid = str(t_info.get("trial_id", ""))
+        cur = fr.get("cursor_screen")
+        if tid and isinstance(cur, list) and len(cur) == 2:
+            positions_by_trial.setdefault(tid, []).append((float(cur[0]), float(cur[1])))
+
+    trial_ends = [
+        e for e in events
+        if e.get("type") == "task_event" and e.get("event_subtype") == "trial_end"
+    ]
+
+    target_acq_times_ms: List[float] = []
+    fitts_only_acq_times_ms: List[float] = []
+    fitts_trial_throughputs: List[float] = []
+    target_completion_scores: List[float] = []
+    target_missed_clicks: List[float] = []
+    target_overshoot_px: List[float] = []
+    target_overshoot_flags: List[float] = []
+    selection_errors_px: List[float] = []
+    fitts_distances_px: List[float] = []
+    fitts_mt_s: List[float] = []
+
+    hold_still_jitter_trials: List[float] = []
+    slow_trace_rms_trials: List[float] = []
+    non_click_false_clicks_total = 0
+    non_click_duration_s_total = 0.0
+
+    trials_by_key: Dict[str, Dict[str, Any]] = {}
+
+    for te in trial_ends:
+        t_name = str(te.get("task_name", ""))
+        t_id = str(te.get("trial_id", ""))
+        outcome = str(te.get("outcome", ""))
+        acq_s = max(1e-3, float(te.get("acquisition_time_s", 0.0) or 0.0))
+        acq_ms = float(te.get("acquisition_time_ms", acq_s * 1000.0))
+        f_id = float(te.get("fitts_id", 0.0) or 0.0)
+        width_px = float(te.get("target_width_px", 64.0) or 64.0)
+        dist_px = float(te.get("movement_distance_px", 0.0) or 0.0)
+        overshoot_val = float(te.get("max_overshoot_px", 0.0) or 0.0)
+        missed_cnt = int(te.get("missed_clicks_count", 0) or 0)
+        false_cnt = int(te.get("false_clicks_count", 0) or 0)
+        sel_err = te.get("selection_error_px")
+
+        trial_key = f"{session_tag}:{t_id}"
+        trial_record: Dict[str, Any] = {
+            "session_tag": session_tag,
+            "trial_id": t_id,
+            "task_name": t_name,
+            "outcome": outcome,
+            "acquisition_time_ms": acq_ms,
+            "fitts_id": f_id,
+            "target_width_px": width_px,
+            "movement_distance_px": dist_px,
+            "max_overshoot_px": overshoot_val,
+            "missed_clicks_count": missed_cnt,
+            "false_clicks_count": false_cnt,
+        }
+
+        if t_name in ("TARGET_ACQUISITION", "PINCH_ON_TARGET"):
+            is_succ = (outcome == "SUCCESS")
+            target_completion_scores.append(100.0 if is_succ else 0.0)
+            target_missed_clicks.append(float(missed_cnt))
+            target_overshoot_px.append(overshoot_val)
+            target_overshoot_flags.append(100.0 if overshoot_val > (width_px * 0.5) else 0.0)
+            if is_succ:
+                target_acq_times_ms.append(acq_ms)
+            tp_val = (f_id / acq_s) if is_succ and f_id > 0 else 0.0
+            trial_record["throughput_bits_s"] = tp_val
+            trial_record["success_pct"] = 100.0 if is_succ else 0.0
+
+            if t_name == "TARGET_ACQUISITION":
+                if is_succ:
+                    fitts_only_acq_times_ms.append(acq_ms)
+                    fitts_distances_px.append(dist_px)
+                    fitts_mt_s.append(acq_s)
+                    if sel_err is not None:
+                        selection_errors_px.append(float(sel_err))
+                fitts_trial_throughputs.append(tp_val)
+
+        elif t_name == "HOLD_STILL":
+            non_click_false_clicks_total += false_cnt
+            non_click_duration_s_total += acq_s
+            pts = positions_by_trial.get(t_id, [])
+            if len(pts) > 10:
+                pts_settled = np.asarray(pts[10:], dtype=np.float64)
+            elif len(pts) >= 2:
+                pts_settled = np.asarray(pts, dtype=np.float64)
+            else:
+                pts_settled = None
+            if pts_settled is not None and len(pts_settled) >= 2:
+                mean_pt = np.mean(pts_settled, axis=0)
+                rms_px = float(np.sqrt(np.mean(np.sum((pts_settled - mean_pt) ** 2, axis=1))))
+                hold_still_jitter_trials.append(rms_px)
+                trial_record["jitter_rms_px"] = rms_px
+
+        elif t_name == "SLOW_TRACE":
+            non_click_false_clicks_total += false_cnt
+            non_click_duration_s_total += acq_s
+            tr_rms = te.get("trace_rms_error_px")
+            if tr_rms is not None:
+                slow_trace_rms_trials.append(float(tr_rms))
+                trial_record["trace_rms_error_px"] = float(tr_rms)
+
+        elif t_name == "DISTRACTORS":
+            non_click_false_clicks_total += false_cnt
+            non_click_duration_s_total += acq_s
+            trial_record["false_activations_per_min"] = (false_cnt / max(1e-3, acq_s)) * 60.0
+
+        trials_by_key[trial_key] = trial_record
+
+    # Compute ISO 9241-9 effective throughput ID_e / MT where W_e = 4.133 * SD_x
+    iso_effective_tp: Optional[float] = None
+    if len(selection_errors_px) >= 2 and fitts_mt_s and fitts_distances_px:
+        sd_x = float(np.std(np.asarray(selection_errors_px, dtype=np.float64), ddof=1))
+        w_eff = max(1.0, 4.133 * sd_x)
+        mean_d = float(np.mean(fitts_distances_px))
+        mean_mt = float(np.mean(fitts_mt_s))
+        id_eff = math.log2((mean_d / w_eff) + 1.0)
+        if mean_mt > 0:
+            iso_effective_tp = round(id_eff / mean_mt, 4)
+
+    false_act_per_min = (
+        round((non_click_false_clicks_total / (non_click_duration_s_total / 60.0)), 4)
+        if non_click_duration_s_total > 0
+        else 0.0
+    )
+
+    return {
+        "session_file": session_path.name,
+        "preset": preset,
+        "source": source,
+        "session_tag": session_tag,
+        "holdout_role": holdout_role,
+        "task_seed": task_seed,
+        "schema_valid": schema_valid,
+        "schema_errors": schema_errors,
+        "total_frames": len(frames),
+        "tracked_frames": tracked_frames,
+        "hand_presence_ratio": round(hand_presence_ratio, 4),
+        "actual_fps_header": header.get("actual_fps"),
+        "observed_fps": round(observed_fps, 2),
+        "actual_fourcc": header.get("actual_fourcc"),
+        "acquisition_time_ms": bootstrap_trial_ci(target_acq_times_ms),
+        "fitts_acquisition_time_ms": bootstrap_trial_ci(fitts_only_acq_times_ms),
+        "completion_rate_pct": bootstrap_trial_ci(target_completion_scores),
+        "missed_clicks_total": int(sum(target_missed_clicks)),
+        "missed_clicks_per_trial": bootstrap_trial_ci(target_missed_clicks),
+        "false_activations_total": int(non_click_false_clicks_total),
+        "non_click_duration_s": round(non_click_duration_s_total, 2),
+        "false_activations_per_min": false_act_per_min,
+        "overshoot_px": bootstrap_trial_ci(target_overshoot_px),
+        "overshoot_rate_pct": bootstrap_trial_ci(target_overshoot_flags),
+        "stationary_jitter_rms_px": bootstrap_trial_ci(hold_still_jitter_trials),
+        "fitts_throughput_bits_s": bootstrap_trial_ci(fitts_trial_throughputs),
+        "iso_effective_throughput_bits_s": iso_effective_tp,
+        "slow_trace_rms_px": bootstrap_trial_ci(slow_trace_rms_trials),
+        "trials_by_key": trials_by_key,
+    }
+
+
+def compute_paired_preset_comparisons(
+    evaluated_by_preset: Dict[str, List[Dict[str, Any]]],
+    baseline_preset: str = "m3_pinch_aware",
+    holdout_only: bool = False,
+) -> Dict[str, Any]:
+    """Compute paired trial-level uncertainty estimates (Delta = preset - baseline_preset) on matched trials."""
+    base_sessions = [
+        s for s in evaluated_by_preset.get(baseline_preset, [])
+        if not holdout_only or s.get("holdout_role") == "held_out_evaluation"
+    ]
+    base_trials: Dict[str, Dict[str, Any]] = {}
+    for s in base_sessions:
+        base_trials.update(s.get("trials_by_key", {}))
+
+    comparisons: Dict[str, Any] = {}
+    for preset in M4_PRESETS:
+        if preset == baseline_preset:
+            continue
+        cand_sessions = [
+            s for s in evaluated_by_preset.get(preset, [])
+            if not holdout_only or s.get("holdout_role") == "held_out_evaluation"
+        ]
+        cand_trials: Dict[str, Dict[str, Any]] = {}
+        for s in cand_sessions:
+            cand_trials.update(s.get("trials_by_key", {}))
+
+        matched_keys = sorted(set(base_trials.keys()) & set(cand_trials.keys()))
+        acq_deltas: List[float] = []
+        tp_deltas: List[float] = []
+        succ_deltas: List[float] = []
+        over_deltas: List[float] = []
+        miss_deltas: List[float] = []
+        jitter_deltas: List[float] = []
+
+        for k in matched_keys:
+            bt = base_trials[k]
+            ct = cand_trials[k]
+            t_name = bt.get("task_name")
+            if t_name in ("TARGET_ACQUISITION", "PINCH_ON_TARGET"):
+                if bt.get("outcome") == "SUCCESS" and ct.get("outcome") == "SUCCESS":
+                    acq_deltas.append(float(ct["acquisition_time_ms"]) - float(bt["acquisition_time_ms"]))
+                if t_name == "TARGET_ACQUISITION":
+                    tp_deltas.append(float(ct.get("throughput_bits_s", 0.0)) - float(bt.get("throughput_bits_s", 0.0)))
+                succ_deltas.append(float(ct.get("success_pct", 0.0)) - float(bt.get("success_pct", 0.0)))
+                over_deltas.append(float(ct.get("max_overshoot_px", 0.0)) - float(bt.get("max_overshoot_px", 0.0)))
+                miss_deltas.append(float(ct.get("missed_clicks_count", 0)) - float(bt.get("missed_clicks_count", 0)))
+            elif t_name == "HOLD_STILL":
+                if "jitter_rms_px" in bt and "jitter_rms_px" in ct:
+                    jitter_deltas.append(float(ct["jitter_rms_px"]) - float(bt["jitter_rms_px"]))
+
+        # Session-level paired false activations per minute
+        base_by_tag = {s["session_tag"]: s for s in base_sessions}
+        cand_by_tag = {s["session_tag"]: s for s in cand_sessions}
+        fa_deltas = [
+            float(cand_by_tag[tag]["false_activations_per_min"]) - float(base_by_tag[tag]["false_activations_per_min"])
+            for tag in sorted(set(base_by_tag.keys()) & set(cand_by_tag.keys()))
+        ]
+
+        comparisons[f"{preset}_vs_{baseline_preset}"] = {
+            "candidate_preset": preset,
+            "baseline_preset": baseline_preset,
+            "holdout_only": holdout_only,
+            "matched_trial_count": len(matched_keys),
+            "acquisition_time_ms_delta": bootstrap_trial_ci(acq_deltas),
+            "fitts_throughput_bits_s_delta": bootstrap_trial_ci(tp_deltas),
+            "completion_rate_pct_delta": bootstrap_trial_ci(succ_deltas),
+            "overshoot_px_delta": bootstrap_trial_ci(over_deltas),
+            "missed_clicks_per_trial_delta": bootstrap_trial_ci(miss_deltas),
+            "stationary_jitter_rms_px_delta": bootstrap_trial_ci(jitter_deltas),
+            "false_activations_per_min_delta": bootstrap_trial_ci(fa_deltas),
+        }
+
+    return comparisons
+
+
 def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
-    """Check logs/ for human-operated --task-mode physical sessions (Session A & Session B per preset)."""
+    """Check logs/ for human-operated --task-mode physical sessions (Session A & Session B per preset)
+    and evaluate all recorded sessions with paired uncertainty estimates when present."""
     found_by_preset: Dict[str, List[str]] = {p: [] for p in M4_PRESETS}
+    evaluated_by_preset: Dict[str, List[Dict[str, Any]]] = {p: [] for p in M4_PRESETS}
+
     if logs_dir.is_dir():
         for sp in sorted(logs_dir.glob("session_*.jsonl")):
             try:
@@ -471,32 +839,59 @@ def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
             if header.get("source") != "camera":
                 continue
             has_human_task = any(
-                (f.get("task_ground_truth") or {}).get("label_source") == "human_task_protocol"
+                ((f.get("task_info") or f.get("task_ground_truth")) or {}).get("label_source") == "human_task_protocol"
                 for f in frames
-            ) or any(e.get("type") == "task_trial_completed" for e in events)
+            ) or any(
+                e.get("type") == "task_event" and e.get("event_subtype") == "trial_end"
+                for e in events
+            )
             preset = header.get("preset", "")
             if has_human_task and preset in found_by_preset:
                 found_by_preset[preset].append(sp.name)
+                evaluated_by_preset[preset].append(evaluate_human_task_jsonl_session(sp))
 
     all_complete = all(len(found_by_preset[p]) >= 2 for p in M4_PRESETS)
-    commands: Dict[str, List[str]] = {}
+    commands: Dict[str, Dict[str, str]] = {}
     for p in M4_PRESETS:
-        commands[p] = [
-            f".\\.venv\\Scripts\\python.exe -m aircontrol.main --preset {p} --camera 0 --fourcc MJPG --task-mode ALL --task-seed 42",
-            f".\\.venv\\Scripts\\python.exe -m aircontrol.main --preset {p} --camera 0 --fourcc MJPG --task-mode ALL --task-seed 43",
+        commands[p] = {
+            "session_A_tuning": (
+                f".\\.venv\\Scripts\\python.exe -m aircontrol.main --preset {p} --camera 0 --fourcc MJPG "
+                f"--task-mode ALL --task-seed 42 --session-tag session_A --output logs/session_physical_{p}_A.jsonl"
+            ),
+            "session_B_held_out": (
+                f".\\.venv\\Scripts\\python.exe -m aircontrol.main --preset {p} --camera 0 --fourcc MJPG "
+                f"--task-mode ALL --task-seed 43 --session-tag session_B --output logs/session_physical_{p}_B.jsonl"
+            ),
+        }
+
+    # Summarize evaluated sessions without embedding bulky per-trial maps in top-level JSON
+    session_summaries_by_preset: Dict[str, List[Dict[str, Any]]] = {
+        p: [
+            {k: v for k, v in s.items() if k != "trials_by_key"}
+            for s in evaluated_by_preset[p]
         ]
+        for p in M4_PRESETS
+    }
+    any_evaluated = any(len(evaluated_by_preset[p]) > 0 for p in M4_PRESETS)
+    paired_all = compute_paired_preset_comparisons(evaluated_by_preset, holdout_only=False) if any_evaluated else {}
+    paired_held_out_B = compute_paired_preset_comparisons(evaluated_by_preset, holdout_only=True) if any_evaluated else {}
 
     return {
         "evidence_type": "PHYSICAL_HUMAN_INTERACTION_PROTOCOL",
         "status": "COMPLETED" if all_complete else "PENDING",
         "required_sessions_per_preset": 2,
+        "holdout_policy": "Session A (--task-seed 42) is permitted for calibration/parameter check; Session B (--task-seed 43) is strictly held out from parameter tuning.",
         "recorded_sessions_by_preset": found_by_preset,
+        "evaluated_sessions_by_preset": session_summaries_by_preset,
+        "paired_comparisons_all_sessions": paired_all,
+        "paired_comparisons_held_out_session_B": paired_held_out_B,
         "execution_commands_powershell": commands,
         "note": (
             "Physical human Fitts' Law and distractor protocol requires two live human-operated webcam sessions "
-            "(Session A and Session B) per preset using --task-mode ALL. Marked PENDING until recorded by a human operator."
+            "(Session A tuning seed=42 and Session B held-out seed=43) per preset using --task-mode ALL. "
+            "Marked PENDING until recorded by a human operator."
             if not all_complete
-            else "All required physical human protocol sessions found."
+            else "All required physical human protocol sessions (Session A and Session B across all 4 presets) evaluated."
         ),
     }
 

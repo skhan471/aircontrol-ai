@@ -48,6 +48,8 @@ def parse_args() -> argparse.Namespace:
         help="Run standardized interaction task protocol with ground-truth JSONL logging",
     )
     parser.add_argument("--task-seed", type=int, default=42, help="Random seed for reproducible task targets (default: 42)")
+    parser.add_argument("--session-tag", type=str, default=None, help="Session label tag (e.g. session_A for tuning, session_B for held-out evaluation)")
+    parser.add_argument("--output", type=str, default=None, help="Explicit output JSONL file path for session recording")
     parser.add_argument("--mock-backend", action="store_true", help="Force MockActionBackend without OS injection")
     parser.add_argument("--synthetic", action="store_true", help="Force synthetic video generator")
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug logging")
@@ -101,10 +103,13 @@ def main() -> int:
     app.setApplicationName("AirControl AI")
     app.setOrganizationName("AirControl")
 
+    from pathlib import Path
     window = MainWindow(
         config=config,
         task_mode=args.task_mode,
         task_seed=args.task_seed,
+        session_tag=args.session_tag,
+        output_path=Path(args.output) if args.output else None,
     )
     window.show()
 

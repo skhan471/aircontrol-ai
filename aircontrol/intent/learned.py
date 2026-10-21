@@ -294,7 +294,7 @@ def verify_learned_intent_data_readiness(
             for fr in frames:
                 if not fr.get("has_tracking", False):
                     continue
-                task_gt = fr.get("task_ground_truth")
+                task_gt = fr.get("task_info") or fr.get("task_ground_truth")
                 if not isinstance(task_gt, dict):
                     continue
                 if task_gt.get("label_source") != "human_task_protocol":

@@ -74,6 +74,9 @@ class SessionRecorder:
         actual_fps: Optional[float] = None,
         actual_fourcc: str = "MJPG",
         max_queue_size: int = 3000,
+        session_tag: Optional[str] = None,
+        task_mode: Optional[str] = None,
+        task_seed: Optional[int] = None,
     ) -> None:
         self.config = config or AppConfig()
         self.logs_dir = logs_dir or Path("logs")
@@ -83,6 +86,21 @@ class SessionRecorder:
         self.actual_fps = actual_fps or float(requested_fps)
         self.actual_fourcc = actual_fourcc
         self.session_id = str(uuid.uuid4())
+        self.task_mode = task_mode
+        self.task_seed = task_seed
+        if session_tag is not None:
+            self.session_tag: Optional[str] = session_tag
+        elif task_mode is not None:
+            self.session_tag = "session_A" if task_seed == 42 else ("session_B" if task_seed == 43 else None)
+        else:
+            self.session_tag = None
+
+        if (self.session_tag and "B" in self.session_tag.upper()) or (self.task_mode and self.task_seed == 43):
+            self.holdout_role: Optional[str] = "held_out_evaluation"
+        elif self.task_mode or self.session_tag:
+            self.holdout_role = "tuning_development"
+        else:
+            self.holdout_role = None
 
         if file_path is not None:
             self.session_file_path = Path(file_path)
@@ -112,6 +130,10 @@ class SessionRecorder:
             "type": "session_header",
             "schema_version": "3.0",
             "session_id": self.session_id,
+            "session_tag": self.session_tag,
+            "holdout_role": self.holdout_role,
+            "task_mode": self.task_mode,
+            "task_seed": self.task_seed,
             "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "source": self.source,
             "camera_resolution": list(self.camera_resolution),
@@ -148,7 +170,7 @@ class SessionRecorder:
     def _async_writer_loop(self) -> None:
         """Background thread consuming records from queue and writing to JSONL."""
         try:
-            with open(self.session_file_path, "a", encoding="utf-8") as f:
+            with open(self.session_file_path, "w", encoding="utf-8") as f:
                 while True:
                     item = self._write_queue.get()
                     if item is None:
@@ -278,6 +300,7 @@ class SessionRecorder:
         }
         if task_info is not None:
             record["task_info"] = task_info
+            record["task_ground_truth"] = task_info
 
         self._enqueue_record(record, immediate_flush=False)
 

@@ -64,6 +64,7 @@ class ControlCoordinator:
                 self.reacquisition_hold_s = safety_config.reacquisition_open_ms / 1000.0
 
         self._lock = threading.RLock()
+        self._tls = threading.local()
         self._state_callbacks: List[Callable[[StateTransitionEvent], None]] = []
 
         # Tracking loss and reacquisition monotonic timestamp trackers
@@ -75,6 +76,9 @@ class ControlCoordinator:
         self._safety_epoch: int = 0
         self.last_state_transition_latency_ms: float = 0.0
         self.last_button_release_latency_ms: float = 0.0
+
+        if hasattr(self.backend, "set_safety_gate"):
+            self.backend.set_safety_gate(self.is_backend_call_permitted)
 
         logger.info(
             f"ControlCoordinator initialized with safe state: {self._state.value} "
@@ -107,23 +111,49 @@ class ControlCoordinator:
     def try_admit_dispatch(self, allow_grace_release: bool = False) -> tuple[bool, int, ControlState]:
         """Atomically check whether OS action dispatch is admitted without holding lock during OS I/O."""
         with self._lock:
-            admitted = (
-                self._state == ControlState.ACTIVE_CONTROL
-                and (allow_grace_release or not self._in_grace_period)
-            )
-            return admitted, self._safety_epoch, self._state
+            if allow_grace_release:
+                admitted = self._state in (ControlState.ACTIVE_CONTROL, ControlState.SUSPENDED)
+            else:
+                admitted = (
+                    self._state == ControlState.ACTIVE_CONTROL
+                    and not self._in_grace_period
+                )
+            epoch = self._safety_epoch
+            state = self._state
+        self._tls.admitted_epoch = epoch if admitted else -1
+        self._tls.allow_grace_release = allow_grace_release
+        return admitted, epoch, state
+
+    def is_backend_call_permitted(self) -> bool:
+        """Atomic safety-epoch check invoked inside ActionBackend commit lock immediately before OS injection."""
+        with self._lock:
+            admitted_epoch = getattr(self._tls, "admitted_epoch", None)
+            allow_grace = getattr(self._tls, "allow_grace_release", False)
+            if admitted_epoch is not None and admitted_epoch != self._safety_epoch:
+                return False
+            if allow_grace:
+                return self._state in (ControlState.ACTIVE_CONTROL, ControlState.SUSPENDED)
+            return self._state == ControlState.ACTIVE_CONTROL and not self._in_grace_period
 
     def is_epoch_valid(self, admitted_epoch: int) -> bool:
         """Check whether the given dispatch epoch is still valid and in ACTIVE_CONTROL."""
         with self._lock:
-            return self._state == ControlState.ACTIVE_CONTROL and self._safety_epoch == admitted_epoch
+            return (
+                self._state == ControlState.ACTIVE_CONTROL
+                and not self._in_grace_period
+                and self._safety_epoch == admitted_epoch
+            )
 
     def finalize_dispatch(self, admitted_epoch: int) -> bool:
         """Verify safety epoch after an in-flight backend call; if revoked during flight, force release_all()."""
+        self._tls.admitted_epoch = None
+        self._tls.allow_grace_release = False
         with self._lock:
             valid = (self._state == ControlState.ACTIVE_CONTROL and self._safety_epoch == admitted_epoch)
         if not valid:
-            self.backend.release_all()
+            held = getattr(self.backend, "held_buttons", None)
+            if held is None or len(held) > 0:
+                self.backend.release_all()
         return valid
 
     def register_state_callback(self, callback: Callable[[StateTransitionEvent], None]) -> None:
@@ -177,29 +207,33 @@ class ControlCoordinator:
     def disarm_control(self, trigger: str = "ui_disarm_button", reason: str = "explicit_user_disarm") -> None:
         """Transition to safe DISABLED state, immediately releasing all buttons."""
         t0_ns = time.perf_counter_ns()
-        with self._lock:
-            self._loss_start_time = None
-            self._reacquisition_start_time = None
-            self._missing_frame_count = 0
-            self._set_state(ControlState.DISABLED, trigger=trigger, reason=reason)
-            self.last_state_transition_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
-        self.backend.release_all()
-        with self._lock:
-            self.last_button_release_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
+        commit_lock = getattr(self.backend, "_commit_lock", self._lock)
+        with commit_lock:
+            with self._lock:
+                self._loss_start_time = None
+                self._reacquisition_start_time = None
+                self._missing_frame_count = 0
+                self._set_state(ControlState.DISABLED, trigger=trigger, reason=reason)
+                self.last_state_transition_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
+            self.backend.release_all()
+            with self._lock:
+                self.last_button_release_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
 
     def emergency_stop(self, trigger: str = "user_initiated", reason: str = "emergency_stop") -> None:
         """Trigger global emergency stop: latches state immediately, then releases all buttons."""
         t0_ns = time.perf_counter_ns()
         logger.warning(f"EMERGENCY STOP TRIGGERED (trigger={trigger}, reason={reason})")
-        with self._lock:
-            self._loss_start_time = None
-            self._reacquisition_start_time = None
-            self._missing_frame_count = 0
-            self._set_state(ControlState.EMERGENCY_STOP, trigger=trigger, reason=reason)
-            self.last_state_transition_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
-        self.backend.release_all()
-        with self._lock:
-            self.last_button_release_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
+        commit_lock = getattr(self.backend, "_commit_lock", self._lock)
+        with commit_lock:
+            with self._lock:
+                self._loss_start_time = None
+                self._reacquisition_start_time = None
+                self._missing_frame_count = 0
+                self._set_state(ControlState.EMERGENCY_STOP, trigger=trigger, reason=reason)
+                self.last_state_transition_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
+            self.backend.release_all()
+            with self._lock:
+                self.last_button_release_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
 
     def reset_emergency_stop(self, trigger: str = "user_reset", reason: str = "reset_requested") -> bool:
         """Reset emergency stop back to safe DISABLED state."""
@@ -215,28 +249,32 @@ class ControlCoordinator:
         """Handle unhandled inference/capture exception by releasing buttons and suspending control."""
         t0_ns = time.perf_counter_ns()
         logger.error(f"Pipeline exception encountered: {exc}. Immediately suspending control.")
-        with self._lock:
-            self._loss_start_time = None
-            self._reacquisition_start_time = None
-            self._missing_frame_count = 0
-            self._set_state(ControlState.SUSPENDED, trigger=trigger, reason=str(exc))
-            self.last_state_transition_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
-        self.backend.release_all()
-        with self._lock:
-            self.last_button_release_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
+        commit_lock = getattr(self.backend, "_commit_lock", self._lock)
+        with commit_lock:
+            with self._lock:
+                self._loss_start_time = None
+                self._reacquisition_start_time = None
+                self._missing_frame_count = 0
+                self._set_state(ControlState.SUSPENDED, trigger=trigger, reason=str(exc))
+                self.last_state_transition_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
+            self.backend.release_all()
+            with self._lock:
+                self.last_button_release_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
 
     def handle_tracking_loss(self, trigger: str = "tracking_loss", reason: str = "tracking_lost") -> None:
         """Immediately suspend control and release buttons on tracking loss."""
         t0_ns = time.perf_counter_ns()
-        with self._lock:
-            self._loss_start_time = None
-            self._reacquisition_start_time = None
-            self._missing_frame_count = 0
-            self._set_state(ControlState.SUSPENDED, trigger=trigger, reason=reason)
-            self.last_state_transition_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
-        self.backend.release_all()
-        with self._lock:
-            self.last_button_release_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
+        commit_lock = getattr(self.backend, "_commit_lock", self._lock)
+        with commit_lock:
+            with self._lock:
+                self._loss_start_time = None
+                self._reacquisition_start_time = None
+                self._missing_frame_count = 0
+                self._set_state(ControlState.SUSPENDED, trigger=trigger, reason=reason)
+                self.last_state_transition_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
+            self.backend.release_all()
+            with self._lock:
+                self.last_button_release_latency_ms = (time.perf_counter_ns() - t0_ns) / 1_000_000.0
 
     def handle_tracking_restored(self, trigger: str = "tracking_restored", reason: str = "tracking_recovered") -> None:
         """Immediately restore active control from suspension."""
