@@ -37,8 +37,10 @@ from aircontrol.core.types import (
     LandmarkPoint,
     Point3D,
 )
+from aircontrol.gestures.dwell import DwellDetector
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent
 from aircontrol.gestures.scroll import ScrollDetector
+from aircontrol.intent.classifier import RuleBasedIntentClassifier
 from aircontrol.recording.session import SessionRecorder
 
 logger = get_logger("evaluate_ablation")
@@ -92,6 +94,9 @@ def create_pipeline_for_preset(
             max_gap_s=config.filters.max_gap_s,
         )
 
+    intent_inst = RuleBasedIntentClassifier(config=config.intent) if config.intent.enabled else None
+    dwell_inst = DwellDetector(config=config.dwell) if config.dwell.enabled else None
+
     dispatcher = ActionDispatcher(
         backend=backend,
         coordinator=coordinator,
@@ -102,6 +107,8 @@ def create_pipeline_for_preset(
         latch_enabled=config.gesture.latch_enabled,
         latch_radius_px=config.gesture.latch_radius_px,
         latch_timeout_s=config.gesture.latch_timeout_s,
+        intent_classifier=intent_inst,
+        dwell_detector=dwell_inst,
     )
     return dispatcher, coordinator, backend
 
