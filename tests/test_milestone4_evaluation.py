@@ -134,7 +134,8 @@ def _record_synthetic_task_mode_all_fixture(
         # and 2 Hz (dt=0.50s) for long timed trials (HOLD_STILL, SLOW_TRACE, DISTRACTORS) to keep test fast.
         dt = 0.04 if trial.requires_click else 0.50
         elapsed = t_now - (trial.start_timestamp_s or t_now)
-        if trial.requires_click and elapsed >= 0.36:
+        settle_time = 0.60 if preset == "m4_precision" else 0.36
+        if trial.requires_click and elapsed >= settle_time:
             # Trigger intentional pinch selection (on TARGET_ACQ_20 simulate a miss outside radius to test missed_clicks)
             if trial.trial_id == "TARGET_ACQ_20":
                 nx_miss, ny_miss = _screen_to_norm_anchor(float(tx + 150.0), float(ty), screen_size=screen_size)
@@ -259,12 +260,12 @@ def test_all_four_presets_preview_mock_mode_ui_and_hud_verification(monkeypatch,
                     dwell_clicked = True
 
             assert ae_mid is not None
-            if preset in ("m4_rule_intent", "m4_full"):
+            if preset in ("m4_rule_intent", "m4_full", "m4_precision"):
                 assert ae_mid.intent_state == "STATIONARY"
             else:
                 assert ae_mid.intent_state is None
 
-            if preset in ("m4_dwell", "m4_full"):
+            if preset in ("m4_dwell", "m4_full", "m4_precision"):
                 assert 0.3 < ae_mid.dwell_progress < 0.8
                 assert dwell_clicked is True
                 # Verify HUD draws the circular dwell progress ring around the hand anchor

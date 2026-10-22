@@ -143,22 +143,20 @@ class CoordinateMapper:
         # 5. Apply controlled fine-movement velocity damping if precision gain is enabled
         if self.precision_gain_enabled and timestamp_s is not None and self._prev_timestamp_s is not None:
             dt = timestamp_s - self._prev_timestamp_s
-            if 0.001 < dt < 0.25 and self._prev_out_x is not None and self._prev_raw_x is not None:
-                dx = float(raw_screen_x - self._prev_raw_x)
-                dy = float(raw_screen_y - self._prev_raw_y)
-                speed = math.hypot(dx, dy) / dt
+            if 0.001 < dt < 0.25 and self._prev_out_x is not None:
+                err_x = float(raw_screen_x - self._prev_out_x)
+                err_y = float(raw_screen_y - self._prev_out_y)
+                speed = math.hypot(err_x, err_y) / dt
 
                 if speed < self.fine_speed_threshold_px_s:
                     # Smooth sub-pixel damping near targets to eliminate physiological hand tremor
                     speed_ratio = speed / self.fine_speed_threshold_px_s
                     gain = self.fine_gain + (1.0 - self.fine_gain) * speed_ratio
                 else:
-                    # Ballistic gain during fast screen-crossing strokes
-                    fast_ratio = min(1.0, (speed - self.fine_speed_threshold_px_s) / 500.0)
-                    gain = 1.0 + (self.ballistic_gain - 1.0) * fast_ratio
+                    gain = 1.0
 
-                out_x = self._prev_out_x + dx * gain
-                out_y = self._prev_out_y + dy * gain
+                out_x = self._prev_out_x + err_x * gain
+                out_y = self._prev_out_y + err_y * gain
                 final_x = int(round(np.clip(out_x, min_x, max_x)))
                 final_y = int(round(np.clip(out_y, min_y, max_y)))
             else:

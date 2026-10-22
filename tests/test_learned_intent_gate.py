@@ -8,6 +8,7 @@ from typing import List, Sequence
 import numpy as np
 import pytest
 
+from aircontrol.evaluation.tasks import EXPECTED_ALL_TRIAL_IDS
 from aircontrol.intent.classifier import IntentState
 from aircontrol.intent.features import TemporalIntentFeatures
 from aircontrol.intent.learned import (
@@ -26,15 +27,28 @@ def _write_mock_session_file(
     label_source: str = "human_task_protocol",
     include_classes: Sequence[str] = CANONICAL_INTENT_CLASSES,
     samples_per_class: int = 15,
+    session_tag: Optional[str] = None,
+    holdout_role: Optional[str] = None,
+    task_seed: Optional[int] = None,
+    write_task_events: bool = False,
+    trial_count: int = 39,
+    selection_outcome: str = "SUCCESS",
+    is_on_target: bool = True,
 ) -> None:
     lines: List[str] = []
-    header = {
+    header: Dict[str, Any] = {
         "type": "session_header",
         "session_id": session_id,
         "source": source,
         "preset": "m4_full",
         "camera_resolution": [640, 480],
     }
+    if session_tag is not None:
+        header["session_tag"] = session_tag
+    if holdout_role is not None:
+        header["holdout_role"] = holdout_role
+    if task_seed is not None:
+        header["task_seed"] = task_seed
     lines.append(json.dumps(header))
 
     frame_id = 1
@@ -68,11 +82,25 @@ def _write_mock_session_file(
                     "label_source": label_source,
                     "task_name": "ALL",
                     "human_intent_label": cls_name,
+                    "selection_outcome": selection_outcome,
+                    "is_on_target": is_on_target,
                 },
             }
             lines.append(json.dumps(rec))
             frame_id += 1
             ts_ns += 33_333_333
+
+    if write_task_events:
+        for idx, tid in enumerate(EXPECTED_ALL_TRIAL_IDS[:trial_count]):
+            t_event = {
+                "type": "task_event",
+                "event_subtype": "trial_end",
+                "trial_id": tid,
+                "trial_index": idx + 1,
+                "outcome": "SUCCESS",
+                "acquisition_time_s": 2.5,
+            }
+            lines.append(json.dumps(t_event))
 
     lines.append(json.dumps({"type": "session_end", "total_frames": frame_id - 1}))
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -271,3 +299,95 @@ def test_session_level_split_no_leakage_when_5_valid_sessions_present(tmp_path: 
     assert len(rep.train_sessions) == 3
     assert len(rep.test_sessions) == 2
     assert (set(rep.train_sessions) & set(rep.test_sessions)) == set()
+
+
+def test_gate_session_selection_by_role_and_tag(tmp_path: Path) -> None:
+    """6. Verify that sessions are partitioned strictly by session_tag/role rather than alphabetical order."""
+    # Write 3 Session A (dev) files and 2 Session B (held-out) files with names that would sort differently
+    _write_mock_session_file(tmp_path / "session_z_dev1.jsonl", session_id="z_dev1", session_tag="session_A", holdout_role="tuning_development", task_seed=42)
+    _write_mock_session_file(tmp_path / "session_y_dev2.jsonl", session_id="y_dev2", session_tag="session_A", holdout_role="tuning_development", task_seed=42)
+    _write_mock_session_file(tmp_path / "session_x_dev3.jsonl", session_id="x_dev3", session_tag="session_A", holdout_role="tuning_development", task_seed=42)
+    _write_mock_session_file(tmp_path / "session_a_test1.jsonl", session_id="a_test1", session_tag="session_B", holdout_role="held_out_evaluation", task_seed=43)
+    _write_mock_session_file(tmp_path / "session_b_test2.jsonl", session_id="b_test2", session_tag="session_B", holdout_role="held_out_evaluation", task_seed=43)
+
+    rep = verify_learned_intent_data_readiness(tmp_path, min_samples_per_class=10)
+    assert rep.status == "READY_FOR_TRAINING"
+    assert set(rep.train_sessions) == {"session_z_dev1.jsonl", "session_y_dev2.jsonl", "session_x_dev3.jsonl"}
+    assert set(rep.test_sessions) == {"session_a_test1.jsonl", "session_b_test2.jsonl"}
+    assert (set(rep.train_sessions) & set(rep.test_sessions)) == set()
+
+
+def test_gate_excludes_incomplete_recordings(tmp_path: Path) -> None:
+    """7. Verify that sessions with incomplete trial sequences are excluded from training."""
+    # Write 3 valid dev and 2 valid test sessions with full 39 trials
+    for i in range(3):
+        _write_mock_session_file(tmp_path / f"session_dev_{i}.jsonl", session_id=f"dev_{i}", session_tag="session_A", holdout_role="tuning_development", write_task_events=True, trial_count=39)
+    for i in range(2):
+        _write_mock_session_file(tmp_path / f"session_test_{i}.jsonl", session_id=f"test_{i}", session_tag="session_B", holdout_role="held_out_evaluation", write_task_events=True, trial_count=39)
+
+    # Write 1 incomplete session with only 10 trials
+    _write_mock_session_file(tmp_path / "session_incomplete.jsonl", session_id="inc_0", session_tag="session_A", holdout_role="tuning_development", write_task_events=True, trial_count=10)
+
+    rep = verify_learned_intent_data_readiness(tmp_path, min_samples_per_class=10)
+    assert "session_incomplete.jsonl" not in rep.train_sessions
+    assert "session_incomplete.jsonl" not in rep.test_sessions
+    assert rep.qualifying_physical_sessions_count == 5
+
+
+def test_gate_blocks_on_derived_heuristic_provenance(tmp_path: Path) -> None:
+    """8. Verify that heuristic proxy transitions from missed trials are not counted as verified ground truth."""
+    # 5 sessions where GESTURE_TRANSITION occurred during missed trials (selection_outcome == 'MISS')
+    for i in range(3):
+        _write_mock_session_file(
+            tmp_path / f"session_dev_{i}.jsonl",
+            session_id=f"dev_{i}",
+            session_tag="session_A",
+            holdout_role="tuning_development",
+            selection_outcome="MISS",
+            is_on_target=False,
+            samples_per_class=20,
+        )
+    for i in range(2):
+        _write_mock_session_file(
+            tmp_path / f"session_test_{i}.jsonl",
+            session_id=f"test_{i}",
+            session_tag="session_B",
+            holdout_role="held_out_evaluation",
+            selection_outcome="MISS",
+            is_on_target=False,
+            samples_per_class=20,
+        )
+    rep = verify_learned_intent_data_readiness(tmp_path, min_samples_per_class=10)
+    assert rep.status == "BLOCKED_DATA_PREREQUISITES"
+    # GESTURE_TRANSITION counts are 0 because missed selections are heuristic proxy labels
+    assert rep.train_class_counts["GESTURE_TRANSITION"] == 0
+    assert rep.test_class_counts["GESTURE_TRANSITION"] == 0
+    assert any("Prerequisite 5 unmet" in msg for msg in rep.unmet_requirements)
+
+
+def test_gate_blocks_on_missing_classes_in_train_or_test(tmp_path: Path) -> None:
+    """9. Verify gate blocks when either train or test split is missing any of the 3 intent states."""
+    # 3 dev sessions have all 3 classes
+    for i in range(3):
+        _write_mock_session_file(
+            tmp_path / f"session_dev_{i}.jsonl",
+            session_id=f"dev_{i}",
+            session_tag="session_A",
+            holdout_role="tuning_development",
+            include_classes=CANONICAL_INTENT_CLASSES,
+            samples_per_class=15,
+        )
+    # 2 test sessions only have STATIONARY and MOVING (missing GESTURE_TRANSITION)
+    for i in range(2):
+        _write_mock_session_file(
+            tmp_path / f"session_test_{i}.jsonl",
+            session_id=f"test_{i}",
+            session_tag="session_B",
+            holdout_role="held_out_evaluation",
+            include_classes=("STATIONARY", "MOVING"),
+            samples_per_class=15,
+        )
+    rep = verify_learned_intent_data_readiness(tmp_path, min_samples_per_class=10)
+    assert rep.status == "BLOCKED_DATA_PREREQUISITES"
+    assert rep.test_class_counts["GESTURE_TRANSITION"] == 0
+    assert any("Prerequisite 5 unmet" in msg for msg in rep.unmet_requirements)

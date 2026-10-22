@@ -51,6 +51,7 @@ M4_PRESETS: List[str] = [
     "m4_rule_intent",
     "m4_dwell",
     "m4_full",
+    "m4_precision",
 ]
 
 FROZEN_M3_EXPECTED_SHA256: Dict[str, str] = {
@@ -620,6 +621,12 @@ def evaluate_human_task_jsonl_session(session_path: Path) -> Dict[str, Any]:
     non_click_false_clicks_total = 0
     non_click_duration_s_total = 0.0
 
+    target_pinch_selections = 0
+    target_dwell_selections = 0
+    target_success_count = 0
+    target_miss_count = 0
+    target_timeout_count = 0
+
     trials_by_key: Dict[str, Dict[str, Any]] = {}
 
     for te in trial_ends:
@@ -635,6 +642,7 @@ def evaluate_human_task_jsonl_session(session_path: Path) -> Dict[str, Any]:
         missed_cnt = int(te.get("missed_clicks_count", 0) or 0)
         false_cnt = int(te.get("false_clicks_count", 0) or 0)
         sel_err = te.get("selection_error_px")
+        sel_gesture = str(te.get("selection_gesture", "") or "")
 
         trial_key = f"{session_tag}:{t_id}"
         trial_record: Dict[str, Any] = {
@@ -649,6 +657,7 @@ def evaluate_human_task_jsonl_session(session_path: Path) -> Dict[str, Any]:
             "max_overshoot_px": overshoot_val,
             "missed_clicks_count": missed_cnt,
             "false_clicks_count": false_cnt,
+            "selection_gesture": sel_gesture,
         }
 
         if t_name in ("TARGET_ACQUISITION", "PINCH_ON_TARGET"):
@@ -659,6 +668,17 @@ def evaluate_human_task_jsonl_session(session_path: Path) -> Dict[str, Any]:
             target_overshoot_flags.append(100.0 if overshoot_val > (width_px * 0.5) else 0.0)
             if is_succ:
                 target_acq_times_ms.append(acq_ms)
+                target_success_count += 1
+            elif outcome == "TIMEOUT":
+                target_timeout_count += 1
+            else:
+                target_miss_count += 1
+
+            if sel_gesture == "PINCH_CLICK":
+                target_pinch_selections += 1
+            elif sel_gesture == "DWELL_CLICK":
+                target_dwell_selections += 1
+
             tp_val = (f_id / acq_s) if is_succ and f_id > 0 else 0.0
             trial_record["throughput_bits_s"] = tp_val
             trial_record["success_pct"] = 100.0 if is_succ else 0.0
@@ -749,6 +769,12 @@ def evaluate_human_task_jsonl_session(session_path: Path) -> Dict[str, Any]:
         "fitts_throughput_bits_s": bootstrap_trial_ci(fitts_trial_throughputs),
         "iso_effective_throughput_bits_s": iso_effective_tp,
         "slow_trace_rms_px": bootstrap_trial_ci(slow_trace_rms_trials),
+        "target_trials_count": len(target_completion_scores),
+        "target_success_count": int(target_success_count),
+        "target_miss_count": int(target_miss_count),
+        "target_timeout_count": int(target_timeout_count),
+        "target_pinch_selections": int(target_pinch_selections),
+        "target_dwell_selections": int(target_dwell_selections),
         "trials_by_key": trials_by_key,
     }
 
@@ -838,7 +864,7 @@ def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
     if logs_dir.is_dir():
         # Prefer designated session_physical_*.jsonl files if present, else check session_*.jsonl
         phys_candidates = sorted(logs_dir.glob("session_physical_*.jsonl"))
-        all_candidates = phys_candidates if len(phys_candidates) == 8 else sorted(logs_dir.glob("session_*.jsonl"))
+        all_candidates = phys_candidates if len(phys_candidates) >= 8 else sorted(logs_dir.glob("session_*.jsonl"))
 
         for sp in all_candidates:
             try:
@@ -880,16 +906,6 @@ def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
                 f"--task-mode ALL --task-seed 43 --session-tag session_B --output logs/session_physical_{p}_B.jsonl"
             ),
         }
-    commands["m4_precision"] = {
-        "pilot_session_A": (
-            ".\\.venv\\Scripts\\python.exe -m aircontrol.main --preset m4_precision --camera 0 --fourcc MJPG "
-            "--task-mode ALL --task-seed 42 --session-tag session_A --output logs/session_physical_m4_precision_A.jsonl"
-        ),
-        "pilot_session_B": (
-            ".\\.venv\\Scripts\\python.exe -m aircontrol.main --preset m4_precision --camera 0 --fourcc MJPG "
-            "--task-mode ALL --task-seed 43 --session-tag session_B --output logs/session_physical_m4_precision_B.jsonl"
-        ),
-    }
 
     # Summarize evaluated sessions without embedding bulky per-trial maps in top-level JSON
     session_summaries_by_preset: Dict[str, List[Dict[str, Any]]] = {
@@ -935,8 +951,14 @@ def generate_comparison_plot(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     presets = M4_PRESETS
-    labels = ["m3_pinch\n(Frozen)", "m4_rule\n(Intent)", "m4_dwell\n(Dwell)", "m4_full\n(Intent+Dwell)"]
-    colors = ["#4c72b0", "#55a868", "#dd8452", "#c44e52"]
+    labels = [
+        "m3_pinch\n(Frozen)",
+        "m4_rule\n(Intent)",
+        "m4_dwell\n(Dwell)",
+        "m4_full\n(Intent+Dwell)",
+        "m4_prec\n(Precision)",
+    ][:len(presets)]
+    colors = ["#4c72b0", "#55a868", "#dd8452", "#c44e52", "#8172b3"][:len(presets)]
 
     acq_means = [synthetic_results[p]["target_acquisition_time_ms"]["mean"] for p in presets]
     acq_err_lo = [
@@ -1079,9 +1101,9 @@ def format_markdown_comparison_table(
 
     if physical_human.get("status") == "COMPLETED":
         eval_sessions = physical_human.get("evaluated_sessions_by_preset", {})
-        # 3.1 Eight-Session Physical Data Integrity Matrix
+        # 3.1 Eight-Session Physical Data Integrity Matrix (and Precision Pilot Sessions)
         lines.extend([
-            "### 3.1 Eight-Session Physical Data Integrity Matrix",
+            "### 3.1 Eight-Session Physical Data Integrity Matrix (and Precision Pilot Sessions)",
             "",
             "| Session File | Preset | Tag | Role | Seed | Delivered FPS | Tracked % | Monotonic | Completed Trials | Protocol Status |",
             "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
@@ -1103,8 +1125,8 @@ def format_markdown_comparison_table(
             "",
             "### 3.2 Physical Performance Comparison — Session A (Development / Tuning Split, Seed 42)",
             "",
-            "| Preset | Delivered FPS | Tracked % | HOLD_STILL Jitter RMS px (95% CI) | False Acts/min | Missed Clicks/Trial (95% CI) | Overshoot px (95% CI) | Target Acq. Success % | Fitts Throughput |",
-            "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+            "| Preset | Delivered FPS | Tracked % | HOLD_STILL Jitter RMS px (95% CI) | False Acts/min | Missed Clicks/Trial (95% CI) | Overshoot px (95% CI) | Selections (Pinch / Dwell / Timeout) | Target Acq. Success % | Fitts Throughput |",
+            "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
         ])
         for p in M4_PRESETS:
             s_list = [s for s in eval_sessions.get(p, []) if s.get("session_tag") == "session_A"]
@@ -1113,13 +1135,18 @@ def format_markdown_comparison_table(
                 jit = s["stationary_jitter_rms_px"]
                 miss = s["missed_clicks_per_trial"]
                 over = s["overshoot_px"]
+                succ_cnt = s.get("target_success_count", 0)
+                tot_targets = s.get("target_trials_count", 34)
+                succ_pct_str = f"{succ_cnt/max(1, tot_targets)*100:.1f}% ({succ_cnt}/{tot_targets})" if succ_cnt > 0 else f"0.0% ({tot_targets} misses/timeouts)"
+                tp_str = f"{s['fitts_throughput_bits_s']['mean']:.2f} bits/s" if succ_cnt > 0 else "Unestimable (0% success)"
+                sel_breakdown = f"Pinch: {s.get('target_pinch_selections', 0)} | Dwell: {s.get('target_dwell_selections', 0)} | Timeout: {s.get('target_timeout_count', 0)}"
                 lines.append(
                     f"| `{p}` | {s['observed_fps']} FPS | {s['hand_presence_ratio']*100:.1f}% | "
                     f"{jit['mean']:.1f} [{jit['ci_lower']:.1f}, {jit['ci_upper']:.1f}] px | "
                     f"{s['false_activations_per_min']:.2f} | "
                     f"{miss['mean']:.2f} [{miss['ci_lower']:.2f}, {miss['ci_upper']:.2f}] | "
                     f"{over['mean']:.1f} [{over['ci_lower']:.1f}, {over['ci_upper']:.1f}] px | "
-                    f"0.0% (34 misses/timeouts) | Unestimable (0% success) |"
+                    f"{sel_breakdown} | {succ_pct_str} | {tp_str} |"
                 )
 
         # 3.3 Session B (Held-Out Evaluation) Comparison Table
@@ -1127,8 +1154,8 @@ def format_markdown_comparison_table(
             "",
             "### 3.3 Physical Performance Comparison — Session B (Held-Out Evaluation Split, Seed 43)",
             "",
-            "| Preset | Delivered FPS | Tracked % | HOLD_STILL Jitter RMS px (95% CI) | False Acts/min | Missed Clicks/Trial (95% CI) | Overshoot px (95% CI) | Target Acq. Success % | Fitts Throughput |",
-            "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+            "| Preset | Delivered FPS | Tracked % | HOLD_STILL Jitter RMS px (95% CI) | False Acts/min | Missed Clicks/Trial (95% CI) | Overshoot px (95% CI) | Selections (Pinch / Dwell / Timeout) | Target Acq. Success % | Fitts Throughput |",
+            "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
         ])
         for p in M4_PRESETS:
             s_list = [s for s in eval_sessions.get(p, []) if s.get("session_tag") == "session_B"]
@@ -1137,13 +1164,18 @@ def format_markdown_comparison_table(
                 jit = s["stationary_jitter_rms_px"]
                 miss = s["missed_clicks_per_trial"]
                 over = s["overshoot_px"]
+                succ_cnt = s.get("target_success_count", 0)
+                tot_targets = s.get("target_trials_count", 34)
+                succ_pct_str = f"{succ_cnt/max(1, tot_targets)*100:.1f}% ({succ_cnt}/{tot_targets})" if succ_cnt > 0 else f"0.0% ({tot_targets} misses/timeouts)"
+                tp_str = f"{s['fitts_throughput_bits_s']['mean']:.2f} bits/s" if succ_cnt > 0 else "Unestimable (0% success)"
+                sel_breakdown = f"Pinch: {s.get('target_pinch_selections', 0)} | Dwell: {s.get('target_dwell_selections', 0)} | Timeout: {s.get('target_timeout_count', 0)}"
                 lines.append(
                     f"| `{p}` | {s['observed_fps']} FPS | {s['hand_presence_ratio']*100:.1f}% | "
                     f"{jit['mean']:.1f} [{jit['ci_lower']:.1f}, {jit['ci_upper']:.1f}] px | "
                     f"{s['false_activations_per_min']:.2f} | "
                     f"{miss['mean']:.2f} [{miss['ci_lower']:.2f}, {miss['ci_upper']:.2f}] | "
                     f"{over['mean']:.1f} [{over['ci_lower']:.1f}, {over['ci_upper']:.1f}] px | "
-                    f"0.0% (34 misses/timeouts) | Unestimable (0% success) |"
+                    f"{sel_breakdown} | {succ_pct_str} | {tp_str} |"
                 )
 
         # 3.4 Held-Out Paired Differences relative to m3_pinch_aware
