@@ -33,6 +33,7 @@ def parse_args() -> argparse.Namespace:
             "m4_rule_intent",
             "m4_dwell",
             "m4_full",
+            "m4_precision",
         ],
         default=None,
         help="Optional ablation preset override for replay",

@@ -31,7 +31,11 @@ import numpy as np
 
 from aircontrol.core.config import AppConfig
 from aircontrol.core.logger import configure_logging, get_logger
-from aircontrol.evaluation.tasks import InteractionTaskRunner
+from aircontrol.evaluation.tasks import (
+    EXPECTED_ALL_TRIAL_IDS,
+    InteractionTaskRunner,
+    validate_session_trial_sequence,
+)
 from aircontrol.recording.replay import DeterministicReplayer
 from aircontrol.recording.session import SessionRecorder
 from scripts.evaluate_ablation import (
@@ -850,7 +854,8 @@ def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
                 e for e in events
                 if e.get("type") == "task_event" and e.get("event_subtype") == "trial_end"
             ]
-            if len(trial_ends) >= 35:
+            seq_ok, seq_errors = validate_session_trial_sequence(trial_ends)
+            if seq_ok:
                 found_by_preset[preset].append(sp.name)
                 evaluated_by_preset[preset].append(evaluate_human_task_jsonl_session(sp))
             elif len(trial_ends) > 0:
@@ -859,7 +864,7 @@ def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
                     "preset": preset,
                     "trials_recorded": len(trial_ends),
                     "expected_trials": ">= 35 (complete suite)",
-                    "reason": "INTERRUPTED_PROTOCOL_INCOMPLETE_TRIALS",
+                    "reason": f"INCOMPLETE_OR_INVALID_TRIALS: {'; '.join(seq_errors[:2])}" if seq_errors else "INTERRUPTED_PROTOCOL",
                 })
 
     all_complete = all(len(found_by_preset[p]) >= 2 for p in M4_PRESETS)
@@ -875,6 +880,16 @@ def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
                 f"--task-mode ALL --task-seed 43 --session-tag session_B --output logs/session_physical_{p}_B.jsonl"
             ),
         }
+    commands["m4_precision"] = {
+        "pilot_session_A": (
+            ".\\.venv\\Scripts\\python.exe -m aircontrol.main --preset m4_precision --camera 0 --fourcc MJPG "
+            "--task-mode ALL --task-seed 42 --session-tag session_A --output logs/session_physical_m4_precision_A.jsonl"
+        ),
+        "pilot_session_B": (
+            ".\\.venv\\Scripts\\python.exe -m aircontrol.main --preset m4_precision --camera 0 --fourcc MJPG "
+            "--task-mode ALL --task-seed 43 --session-tag session_B --output logs/session_physical_m4_precision_B.jsonl"
+        ),
+    }
 
     # Summarize evaluated sessions without embedding bulky per-trial maps in top-level JSON
     session_summaries_by_preset: Dict[str, List[Dict[str, Any]]] = {

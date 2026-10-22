@@ -281,12 +281,48 @@ def draw_telemetry_hud(
         t_pos = task_overlay.get("target_pos", (960, 540))
         t_width = float(task_overlay.get("target_width_px", 48.0))
         scr_w, scr_h = task_overlay.get("screen_size", (1920, 1080))
-        tx_px = int(np.clip((t_pos[0] / max(1, scr_w)) * w, 16, w - 16))
-        ty_px = int(np.clip((t_pos[1] / max(1, scr_h)) * h, 16, h - 16))
-        r_px = max(6, int(round((t_width / max(1, scr_w)) * w * 0.5)))
+
+        # Project screen target to preview canvas coordinates using inverse coordinate mapping
+        # (accounting for mirroring and active interaction margins)
+        margin_x = float(task_overlay.get("active_margin_x", 0.15))
+        margin_y = float(task_overlay.get("active_margin_y", 0.15))
+        mirror_x = bool(task_overlay.get("mirror_x", True))
+        mirror_y = bool(task_overlay.get("mirror_y", False))
+
+        u_scr = np.clip(float(t_pos[0]) / max(1.0, float(scr_w - 1)), 0.0, 1.0)
+        v_scr = np.clip(float(t_pos[1]) / max(1.0, float(scr_h - 1)), 0.0, 1.0)
+
+        x_m = margin_x + u_scr * (1.0 - 2.0 * margin_x)
+        y_m = margin_y + v_scr * (1.0 - 2.0 * margin_y)
+
+        anchor_x = (1.0 - x_m) if mirror_x else x_m
+        anchor_y = (1.0 - y_m) if mirror_y else y_m
+
+        tx_px = int(np.clip(anchor_x * (w - 1), 16, w - 16))
+        ty_px = int(np.clip(anchor_y * (h - 1), 16, h - 16))
+
+        # Scale target radius to preview canvas dimensions
+        r_px = max(8, int(round((t_width / max(1.0, float(scr_w))) * (1.0 - 2.0 * margin_x) * (w - 1) * 0.5)))
         cv2.circle(canvas, (tx_px, ty_px), r_px, (0, 215, 255), 2, cv2.LINE_AA)
-        cv2.line(canvas, (tx_px - 6, ty_px), (tx_px + 6, ty_px), (0, 215, 255), 1, cv2.LINE_AA)
-        cv2.line(canvas, (tx_px, ty_px - 6), (tx_px, ty_px + 6), (0, 215, 255), 1, cv2.LINE_AA)
+        cv2.circle(canvas, (tx_px, ty_px), 3, (0, 215, 255), -1, cv2.LINE_AA)
+        cv2.line(canvas, (tx_px - 8, ty_px), (tx_px + 8, ty_px), (0, 215, 255), 1, cv2.LINE_AA)
+        cv2.line(canvas, (tx_px, ty_px - 8), (tx_px, ty_px + 8), (0, 215, 255), 1, cv2.LINE_AA)
+
+        # Draw mapped cursor position marker on preview canvas for closed-loop visual control
+        if has_action and action_event is not None:
+            cur_pos = getattr(action_event, "cursor_pos", None)
+            if cur_pos is not None and cur_pos != (0, 0):
+                c_u = np.clip(float(cur_pos[0]) / max(1.0, float(scr_w - 1)), 0.0, 1.0)
+                c_v = np.clip(float(cur_pos[1]) / max(1.0, float(scr_h - 1)), 0.0, 1.0)
+                c_xm = margin_x + c_u * (1.0 - 2.0 * margin_x)
+                c_ym = margin_y + c_v * (1.0 - 2.0 * margin_y)
+                c_ax = (1.0 - c_xm) if mirror_x else c_xm
+                c_ay = (1.0 - c_ym) if mirror_y else c_ym
+                cx_px = int(np.clip(c_ax * (w - 1), 4, w - 4))
+                cy_px = int(np.clip(c_ay * (h - 1), 4, h - 4))
+                cv2.drawMarker(canvas, (cx_px, cy_px), (255, 80, 255), cv2.MARKER_CROSS, 14, 2, cv2.LINE_AA)
+                cv2.circle(canvas, (cx_px, cy_px), 4, (255, 80, 255), 1, cv2.LINE_AA)
+
         task_label = (
             f"TASK: {task_overlay.get('task_name')} [{task_overlay.get('trial_progress')}] "
             f"({task_overlay.get('remaining_s', 0.0):.1f}s)"

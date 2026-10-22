@@ -159,6 +159,11 @@ class PipelineWorker(QThread):
                                 "remaining_s": tr0.duration_limit_s,
                                 "intended_action": tr0.intended_action,
                             }
+                        if task_overlay is not None and self.dispatcher is not None and getattr(self.dispatcher, "mapper", None) is not None:
+                            task_overlay["active_margin_x"] = self.dispatcher.mapper.active_margin_x
+                            task_overlay["active_margin_y"] = self.dispatcher.mapper.active_margin_y
+                            task_overlay["mirror_x"] = self.dispatcher.mapper.mirror_x
+                            task_overlay["mirror_y"] = self.dispatcher.mapper.mirror_y
                     t_loop_end_ns = time.perf_counter_ns()
                     loop_ms = (t_loop_end_ns - t_loop_start_ns) / 1_000_000.0
                     if self.recorder is not None:
@@ -301,6 +306,14 @@ class MainWindow(QMainWindow):
             active_margin_y=self.config.mapping.active_margin_y,
             mirror_x=self.config.mapping.mirror_x,
             mirror_y=self.config.mapping.mirror_y,
+            precision_gain_enabled=self.config.mapping.precision_gain_enabled,
+            fine_speed_threshold_px_s=self.config.mapping.fine_speed_threshold_px_s,
+            fine_gain=self.config.mapping.fine_gain,
+            ballistic_gain=self.config.mapping.ballistic_gain,
+            calibration_offset_x=self.config.mapping.calibration_offset_x,
+            calibration_offset_y=self.config.mapping.calibration_offset_y,
+            calibration_scale_x=self.config.mapping.calibration_scale_x,
+            calibration_scale_y=self.config.mapping.calibration_scale_y,
         )
         self.pinch_detector = PinchDetector(
             press_threshold=self.config.gesture.press_threshold,

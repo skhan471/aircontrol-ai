@@ -70,6 +70,14 @@ def create_pipeline_for_preset(
         active_margin_y=config.mapping.active_margin_y,
         mirror_x=config.mapping.mirror_x,
         mirror_y=config.mapping.mirror_y,
+        precision_gain_enabled=config.mapping.precision_gain_enabled,
+        fine_speed_threshold_px_s=config.mapping.fine_speed_threshold_px_s,
+        fine_gain=config.mapping.fine_gain,
+        ballistic_gain=config.mapping.ballistic_gain,
+        calibration_offset_x=config.mapping.calibration_offset_x,
+        calibration_offset_y=config.mapping.calibration_offset_y,
+        calibration_scale_x=config.mapping.calibration_scale_x,
+        calibration_scale_y=config.mapping.calibration_scale_y,
     )
     pinch_detector = PinchDetector(
         press_threshold=config.gesture.press_threshold,

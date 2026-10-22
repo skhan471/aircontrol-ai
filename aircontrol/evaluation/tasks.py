@@ -111,6 +111,7 @@ class InteractionTaskRunner:
         self._prev_has_hand: bool = True
         self._active_task_name: Optional[str] = None
         self._pinch_down_pos: Optional[Tuple[int, int]] = None
+        self._trial_armed: bool = False
         self.emitted_events: List[Dict[str, Any]] = []
 
     def _emit(self, payload: Dict[str, Any]) -> None:
@@ -322,6 +323,7 @@ class InteractionTaskRunner:
         trial.start_timestamp_s = timestamp_s
         self._pinch_down_pos = None
         self._prev_has_hand = True
+        self._trial_armed = False
         self._emit({
             "event_subtype": "trial_start",
             "task_name": trial.task_name,
@@ -454,33 +456,53 @@ class InteractionTaskRunner:
                     if overshoot > trial.max_overshoot_px:
                         trial.max_overshoot_px = overshoot
 
-        # Determine protocol-defined human intent label (strictly from task phase & target geometry,
-        # NEVER copied from the rule classifier)
+        # Determine protocol-defined human intent label strictly from human action and task phase
+        # (NEVER copied from the rule classifier, and decoupled from target-hit success)
         if trial.task_name == "HOLD_STILL":
             human_intent_label = "STATIONARY"
         elif trial.task_name in ("SLOW_TRACE", "DISTRACTORS"):
             human_intent_label = "MOVING"
         else:
             # Target-selection trial (PINCH_ON_TARGET or TARGET_ACQUISITION):
-            # Outside target tolerance -> ballistic/corrective approach (MOVING);
-            # Inside target tolerance while executing selection -> GESTURE_TRANSITION (if pinching) or STATIONARY (if dwelling)
-            if dist_to_target <= radius * 1.25:
-                human_intent_label = "GESTURE_TRANSITION" if is_pinch_transition else "STATIONARY"
+            # Ground-truth human intent depends on user action:
+            # - If performing pinch transition (initiating/releasing selection): GESTURE_TRANSITION (independent of hit)
+            # - If holding/settling on or near target: STATIONARY
+            # - Otherwise during ballistic/corrective movement: MOVING
+            if is_pinch_transition:
+                human_intent_label = "GESTURE_TRANSITION"
+            elif dist_to_target <= radius * 1.25:
+                human_intent_label = "STATIONARY"
             else:
                 human_intent_label = "MOVING"
 
-        click_occurred = action_dispatched and gesture_name in ("PINCH_CLICK", "DWELL_CLICK")
+        # Arm trial selection after initial settling debounce to prevent carryover click from preceding trial/frame
+        if not self._trial_armed:
+            if elapsed_s >= 0.15 or not action_dispatched:
+                self._trial_armed = True
+
+        click_occurred = (
+            action_dispatched
+            and gesture_name in ("PINCH_CLICK", "DWELL_CLICK")
+            and self._trial_armed
+        )
+
+        is_on_target = (dist_to_target <= radius)
+        selection_attempted = False
+        selection_outcome = None
 
         if click_occurred:
             if not trial.requires_click:
                 trial.false_clicks_count += 1
             else:
+                selection_attempted = True
                 trial.selection_pos = cursor_pos
                 trial.selection_error_px = dist_to_target
                 trial.selection_gesture = gesture_name
-                if dist_to_target <= radius:
+                if is_on_target:
+                    selection_outcome = "SUCCESS"
                     self._finish_trial(trial, timestamp_s, outcome="SUCCESS")
                 else:
+                    selection_outcome = "MISS"
                     trial.missed_clicks_count += 1
                     self._finish_trial(trial, timestamp_s, outcome="MISS")
         elif elapsed_s >= trial.duration_limit_s:
@@ -500,6 +522,10 @@ class InteractionTaskRunner:
             "movement_distance_px": trial.movement_distance_px,
             "fitts_id": trial.fitts_id,
             "elapsed_s": round(elapsed_s, 3),
+            "dist_to_target_px": round(dist_to_target, 2),
+            "is_on_target": is_on_target,
+            "selection_attempted": selection_attempted,
+            "selection_outcome": selection_outcome,
         }
 
         hud_overlay = {
@@ -513,3 +539,51 @@ class InteractionTaskRunner:
             "intended_action": trial.intended_action,
         }
         return frame_task_info, hud_overlay
+
+
+MINIMAL_REQUIRED_TRIAL_IDS: Tuple[str, ...] = tuple(
+    [f"HOLD_STILL_{i:02d}" for i in range(1, 4)]
+    + ["SLOW_TRACE_01"]
+    + [f"PINCH_ON_TARGET_{i:02d}" for i in range(1, 11)]
+    + ["DISTRACTORS_01"]
+    + [f"TARGET_ACQ_{i:02d}" for i in range(1, 21)]
+)
+
+EXPECTED_ALL_TRIAL_IDS: Tuple[str, ...] = tuple(
+    [f"HOLD_STILL_{i:02d}" for i in range(1, 4)]
+    + ["SLOW_TRACE_01"]
+    + [f"PINCH_ON_TARGET_{i:02d}" for i in range(1, 11)]
+    + ["DISTRACTORS_01"]
+    + [f"TARGET_ACQ_{i:02d}" for i in range(1, 25)]
+)
+
+VALID_TRIAL_OUTCOMES: Tuple[str, ...] = ("SUCCESS", "MISS", "TIMEOUT", "COMPLETED")
+
+
+def validate_session_trial_sequence(
+    trial_end_events: List[Dict[str, Any]],
+    expected_ids: Optional[Sequence[str]] = None,
+) -> Tuple[bool, List[str]]:
+    """Verify that a recorded session contains all expected trial IDs and valid terminal events."""
+    errors: List[str] = []
+    seen_ids = set()
+    for idx, te in enumerate(trial_end_events):
+        tid = te.get("trial_id")
+        outcome = te.get("outcome")
+        if not tid:
+            errors.append(f"Trial end at index {idx} missing 'trial_id'.")
+            continue
+        if tid in seen_ids:
+            errors.append(f"Duplicate trial_id '{tid}' at index {idx}.")
+        seen_ids.add(tid)
+        if outcome not in VALID_TRIAL_OUTCOMES:
+            errors.append(f"Trial '{tid}' has invalid outcome '{outcome}'. Expected one of {VALID_TRIAL_OUTCOMES}.")
+
+    # If specific expected IDs were provided, require all of them;
+    # otherwise require at least the minimal required suite (35 trials)
+    required = expected_ids if expected_ids is not None else MINIMAL_REQUIRED_TRIAL_IDS
+    missing = [tid for tid in required if tid not in seen_ids]
+    if missing:
+        errors.append(f"Missing {len(missing)} expected trial IDs: {missing[:5]}{'...' if len(missing) > 5 else ''}")
+
+    return (len(errors) == 0, errors)

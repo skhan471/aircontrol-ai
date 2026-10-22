@@ -83,6 +83,7 @@ class ActionDispatcher:
         """Reset latch, filter, intent, and dwell state on suspension, disarm, or emergency stop."""
         if event.new_state != ControlState.ACTIVE_CONTROL:
             self._latched_cursor_pos = None
+            self.mapper.reset()
             if self.filter is not None:
                 self.filter.reset()
             if self.intent_classifier is not None:
@@ -93,6 +94,7 @@ class ActionDispatcher:
     def reset_for_camera_reconnect(self) -> None:
         """Reset all stateful detectors, filters, and timers when camera reconnects or shuts down."""
         self._latched_cursor_pos = None
+        self.mapper.reset()
         self.pinch_detector.reset()
         self.scroll_detector.reset()
         if self.filter is not None:
@@ -130,8 +132,8 @@ class ActionDispatcher:
         dwell_event = DwellEvent.NONE
 
         if hand is not None:
-            # 1. Map raw coordinates to screen pixels
-            raw_screen_x, raw_screen_y = self.mapper.map_to_screen(hand)
+            # 1. Map raw coordinates to screen pixels (passing timestamp_s for precision gain)
+            raw_screen_x, raw_screen_y = self.mapper.map_to_screen(hand, timestamp_s=t_sec)
 
             # 2. Update gestures (pass frame width & height for aspect-ratio invariant 2D fallback)
             pinch_event, pinch_dist = self.pinch_detector.update(
@@ -280,6 +282,7 @@ class ActionDispatcher:
             self.coordinator.update_tracking(has_hand=False, timestamp_s=t_sec)
             current_state = self.coordinator.state
 
+            self.mapper.reset()
             if self.filter is not None:
                 self.filter.reset()
 

@@ -26,6 +26,7 @@ def parse_args() -> argparse.Namespace:
             "m4_rule_intent",
             "m4_dwell",
             "m4_full",
+            "m4_precision",
         ],
         default="m3_pinch_aware",
         help="Preset configuration (default: m3_pinch_aware)",

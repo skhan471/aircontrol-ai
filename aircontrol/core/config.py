@@ -45,6 +45,7 @@ PresetName = Literal[
     "m4_rule_intent",
     "m4_dwell",
     "m4_full",
+    "m4_precision",
 ]
 
 
@@ -187,6 +188,14 @@ class MappingConfig(BaseModel):
     active_margin_y: float = Field(default=0.15, ge=0.0, le=0.45, description="Vertical active region margin")
     mirror_x: bool = Field(default=True, description="Mirror horizontal coordinate for natural interaction")
     mirror_y: bool = Field(default=False, description="Mirror vertical coordinate")
+    precision_gain_enabled: bool = Field(default=False, description="Enable fine-movement velocity damping and screen calibration")
+    fine_speed_threshold_px_s: float = Field(default=120.0, gt=0.0, description="Speed threshold for fine sub-pixel damping near targets (px/s)")
+    fine_gain: float = Field(default=0.45, gt=0.0, le=1.0, description="Dampened cursor gain at low speeds near targets")
+    ballistic_gain: float = Field(default=1.15, ge=1.0, description="Accelerated cursor gain during fast ballistic strokes")
+    calibration_offset_x: float = Field(default=0.0, description="Normalized horizontal calibration offset")
+    calibration_offset_y: float = Field(default=0.0, description="Normalized vertical calibration offset")
+    calibration_scale_x: float = Field(default=1.0, gt=0.0, description="Horizontal calibration scale")
+    calibration_scale_y: float = Field(default=1.0, gt=0.0, description="Vertical calibration scale")
 
 
 # Backwards compatibility alias
@@ -356,6 +365,34 @@ class AppConfig(BaseModel):
             data["filters"]["filter_type"] = "one_euro"
             data["filters"]["fc_min"] = 1.0
             data["filters"]["beta"] = 0.005
+            data["filters"]["d_cutoff"] = 1.0
+            data["filters"]["pinch_stabilization"] = True
+        elif preset_name == "m4_precision":
+            # Milestone 4.3: Precision pointing with fine-movement velocity damping and screen-space calibration
+            data["mapping"]["anchor"] = "INDEX_MCP"
+            data["mapping"]["precision_gain_enabled"] = True
+            data["mapping"]["fine_speed_threshold_px_s"] = 120.0
+            data["mapping"]["fine_gain"] = 0.45
+            data["mapping"]["ballistic_gain"] = 1.15
+            data["gesture"]["latch_enabled"] = True
+            data["gesture"]["latch_radius_px"] = 18
+            data["gesture"]["latch_timeout_s"] = 0.20
+            data["gesture"]["hysteresis_enabled"] = True
+            data["gesture"]["rearm_enabled"] = True
+            data["gesture"]["press_threshold"] = 0.28
+            data["gesture"]["release_threshold"] = 0.38
+            data["intent"]["press_threshold"] = 0.28
+            data["intent"]["release_threshold"] = 0.38
+            data["intent"]["enabled"] = True
+            data["dwell"]["enabled"] = True
+            data["dwell"]["dwell_duration_ms"] = 800.0
+            data["dwell"]["move_cancel_radius_px"] = 22.0
+            data["dwell"]["rearm_distance_px"] = 45.0
+            data["dwell"]["cooldown_ms"] = 250.0
+            data["dwell"]["require_stationary_intent"] = True
+            data["filters"]["filter_type"] = "one_euro"
+            data["filters"]["fc_min"] = 0.5
+            data["filters"]["beta"] = 0.007
             data["filters"]["d_cutoff"] = 1.0
             data["filters"]["pinch_stabilization"] = True
         else:
