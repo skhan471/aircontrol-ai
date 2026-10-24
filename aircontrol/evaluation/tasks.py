@@ -587,3 +587,127 @@ def validate_session_trial_sequence(
         errors.append(f"Missing {len(missing)} expected trial IDs: {missing[:5]}{'...' if len(missing) > 5 else ''}")
 
     return (len(errors) == 0, errors)
+
+
+@dataclass
+class StationaryJitterAuditResult:
+    """Quantitative stationary jitter metrics audited on valid, contiguous, tracked intervals."""
+    total_frames: int
+    tracked_frames: int
+    valid_sample_count: int
+    contiguous_segments_count: int
+    historical_rms_px: float
+    raw_rms_px: float
+    raw_median_dev_px: float
+    raw_p95_dev_px: float
+    raw_mean_f2f_step_px: float
+    raw_median_f2f_step_px: float
+    filtered_rms_px: float
+    filtered_median_dev_px: float
+    filtered_p95_dev_px: float
+    filtered_mean_f2f_step_px: float
+    filtered_median_f2f_step_px: float
+
+
+def calculate_stationary_jitter_audit(
+    frames: List[Dict[str, Any]],
+    settling_time_s: float = 2.0,
+    min_segment_frames: int = 5,
+) -> StationaryJitterAuditResult:
+    """Compute audited stationary jitter using only valid, contiguous, tracked, stationary intervals after target settling.
+
+    Excludes initial approach movements (elapsed < settling_time_s), tracking dropout gaps,
+    reacquisition jumps, and coordinate resets.
+    Preserves historical RMS for clear side-by-side comparison.
+    """
+    total_frames = len(frames)
+    tracked_frames = [f for f in frames if f.get("has_tracking")]
+
+    # Historical baseline calculation (from evaluate_milestone4: pts[10:])
+    pts_all_tracked = [f.get("cursor_screen", [0, 0]) for f in tracked_frames]
+    if len(pts_all_tracked) > 10:
+        hist_pts = np.asarray(pts_all_tracked[10:], dtype=np.float64)
+        hist_mean = np.mean(hist_pts, axis=0)
+        hist_rms = float(np.sqrt(np.mean(np.sum((hist_pts - hist_mean) ** 2, axis=1))))
+    else:
+        hist_rms = 0.0
+
+    # Group into contiguous tracked segments
+    segments: List[List[Dict[str, Any]]] = []
+    cur_seg: List[Dict[str, Any]] = []
+    for f in frames:
+        if f.get("has_tracking"):
+            cur_seg.append(f)
+        else:
+            if cur_seg:
+                segments.append(cur_seg)
+                cur_seg = []
+    if cur_seg:
+        segments.append(cur_seg)
+
+    # Filter for segments occurring after target settling time
+    settled_segments: List[List[Dict[str, Any]]] = []
+    for seg in segments:
+        valid_seg = [
+            f for f in seg
+            if (f.get("task_info") or {}).get("elapsed_s", 0.0) >= settling_time_s
+        ]
+        if len(valid_seg) >= min_segment_frames:
+            settled_segments.append(valid_seg)
+
+    raw_f2f_diffs: List[float] = []
+    filt_f2f_diffs: List[float] = []
+    raw_deviations: List[float] = []
+    filt_deviations: List[float] = []
+
+    for seg in settled_segments:
+        r_pts = np.asarray([f.get("raw_screen", f.get("cursor_screen", [0, 0])) for f in seg], dtype=np.float64)
+        f_pts = np.asarray([f.get("filtered_screen", f.get("cursor_screen", [0, 0])) for f in seg], dtype=np.float64)
+
+        if len(r_pts) >= 2:
+            r_diff = np.sqrt(np.sum(np.diff(r_pts, axis=0) ** 2, axis=1))
+            f_diff = np.sqrt(np.sum(np.diff(f_pts, axis=0) ** 2, axis=1))
+            raw_f2f_diffs.extend(r_diff.tolist())
+            filt_f2f_diffs.extend(f_diff.tolist())
+
+        r_mean = np.mean(r_pts, axis=0)
+        f_mean = np.mean(f_pts, axis=0)
+        r_dev = np.sqrt(np.sum((r_pts - r_mean) ** 2, axis=1))
+        f_dev = np.sqrt(np.sum((f_pts - f_mean) ** 2, axis=1))
+        raw_deviations.extend(r_dev.tolist())
+        filt_deviations.extend(f_dev.tolist())
+
+    sample_count = len(raw_deviations)
+    if sample_count > 0:
+        raw_rms = float(np.sqrt(np.mean(np.array(raw_deviations) ** 2)))
+        raw_med = float(np.median(raw_deviations))
+        raw_p95 = float(np.percentile(raw_deviations, 95))
+        raw_f2f_mean = float(np.mean(raw_f2f_diffs)) if raw_f2f_diffs else 0.0
+        raw_f2f_med = float(np.median(raw_f2f_diffs)) if raw_f2f_diffs else 0.0
+
+        filt_rms = float(np.sqrt(np.mean(np.array(filt_deviations) ** 2)))
+        filt_med = float(np.median(filt_deviations))
+        filt_p95 = float(np.percentile(filt_deviations, 95))
+        filt_f2f_mean = float(np.mean(filt_f2f_diffs)) if filt_f2f_diffs else 0.0
+        filt_f2f_med = float(np.median(filt_f2f_diffs)) if filt_f2f_diffs else 0.0
+    else:
+        raw_rms = raw_med = raw_p95 = raw_f2f_mean = raw_f2f_med = 0.0
+        filt_rms = filt_med = filt_p95 = filt_f2f_mean = filt_f2f_med = 0.0
+
+    return StationaryJitterAuditResult(
+        total_frames=total_frames,
+        tracked_frames=len(tracked_frames),
+        valid_sample_count=sample_count,
+        contiguous_segments_count=len(settled_segments),
+        historical_rms_px=round(hist_rms, 2),
+        raw_rms_px=round(raw_rms, 2),
+        raw_median_dev_px=round(raw_med, 2),
+        raw_p95_dev_px=round(raw_p95, 2),
+        raw_mean_f2f_step_px=round(raw_f2f_mean, 2),
+        raw_median_f2f_step_px=round(raw_f2f_med, 2),
+        filtered_rms_px=round(filt_rms, 2),
+        filtered_median_dev_px=round(filt_med, 2),
+        filtered_p95_dev_px=round(filt_p95, 2),
+        filtered_mean_f2f_step_px=round(filt_f2f_mean, 2),
+        filtered_median_f2f_step_px=round(filt_f2f_med, 2),
+    )

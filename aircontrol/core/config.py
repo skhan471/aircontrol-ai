@@ -46,6 +46,7 @@ PresetName = Literal[
     "m4_dwell",
     "m4_full",
     "m4_precision",
+    "m4_pinch_lock",
 ]
 
 
@@ -155,6 +156,10 @@ class GestureConfig(BaseModel):
     hysteresis_enabled: bool = Field(default=True, description="Enable hysteresis band between press and release")
     rearm_enabled: bool = Field(default=True, description="Require finger separation before next click")
     scroll_threshold: float = Field(default=0.02, gt=0.0, description="Normalized vertical displacement threshold for scroll")
+    pinch_lock_enabled: bool = Field(default=False, description="Enable pinch-onset coordinate locking to pre-pinch position")
+    pinch_lock_history_s: float = Field(default=0.15, gt=0.0, description="Pre-pinch history lookback window in seconds")
+    pinch_lock_radius_px: int = Field(default=30, ge=0, description="Pinch coordinate lock drag breakout radius in pixels")
+    pinch_lock_timeout_s: float = Field(default=0.25, gt=0.0, description="Pinch coordinate lock timeout in seconds")
 
 
 class SafetyConfig(BaseModel):
@@ -385,6 +390,38 @@ class AppConfig(BaseModel):
             data["intent"]["release_threshold"] = 0.38
             data["intent"]["enabled"] = True
             data["dwell"]["enabled"] = True
+            data["dwell"]["dwell_duration_ms"] = 800.0
+            data["dwell"]["move_cancel_radius_px"] = 22.0
+            data["dwell"]["rearm_distance_px"] = 45.0
+            data["dwell"]["cooldown_ms"] = 250.0
+            data["dwell"]["require_stationary_intent"] = True
+            data["filters"]["filter_type"] = "one_euro"
+            data["filters"]["fc_min"] = 0.5
+            data["filters"]["beta"] = 0.007
+            data["filters"]["d_cutoff"] = 1.0
+            data["filters"]["pinch_stabilization"] = True
+        elif preset_name == "m4_pinch_lock":
+            # Milestone 4.4: Pinch-onset coordinate locking with precision gain and One Euro filter
+            data["mapping"]["anchor"] = "INDEX_MCP"
+            data["mapping"]["precision_gain_enabled"] = True
+            data["mapping"]["fine_speed_threshold_px_s"] = 120.0
+            data["mapping"]["fine_gain"] = 0.45
+            data["mapping"]["ballistic_gain"] = 1.15
+            data["gesture"]["latch_enabled"] = True
+            data["gesture"]["latch_radius_px"] = 18
+            data["gesture"]["latch_timeout_s"] = 0.20
+            data["gesture"]["hysteresis_enabled"] = True
+            data["gesture"]["rearm_enabled"] = True
+            data["gesture"]["press_threshold"] = 0.28
+            data["gesture"]["release_threshold"] = 0.38
+            data["gesture"]["pinch_lock_enabled"] = True
+            data["gesture"]["pinch_lock_history_s"] = 0.15
+            data["gesture"]["pinch_lock_radius_px"] = 30
+            data["gesture"]["pinch_lock_timeout_s"] = 0.25
+            data["intent"]["press_threshold"] = 0.28
+            data["intent"]["release_threshold"] = 0.38
+            data["intent"]["enabled"] = True
+            data["dwell"]["enabled"] = False
             data["dwell"]["dwell_duration_ms"] = 800.0
             data["dwell"]["move_cancel_radius_px"] = 22.0
             data["dwell"]["rearm_distance_px"] = 45.0

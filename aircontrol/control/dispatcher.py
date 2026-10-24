@@ -60,6 +60,10 @@ class ActionDispatcher:
         latch_timeout_s: float = 0.20,
         intent_classifier: Optional[RuleBasedIntentClassifier] = None,
         dwell_detector: Optional[DwellDetector] = None,
+        pinch_lock_enabled: bool = False,
+        pinch_lock_history_s: float = 0.15,
+        pinch_lock_radius_px: int = 30,
+        pinch_lock_timeout_s: float = 0.25,
     ) -> None:
         self.backend = backend
         self.coordinator = coordinator
@@ -72,17 +76,28 @@ class ActionDispatcher:
         self.latch_timeout_s = latch_timeout_s
         self.intent_classifier = intent_classifier
         self.dwell_detector = dwell_detector
+        self.pinch_lock_enabled = pinch_lock_enabled
+        self.pinch_lock_history_s = pinch_lock_history_s
+        self.pinch_lock_radius_px = pinch_lock_radius_px
+        self.pinch_lock_timeout_s = pinch_lock_timeout_s
 
         self._latched_cursor_pos: Optional[Tuple[int, int]] = None
         self._latched_time_ns: int = 0
+        self._pos_history: List[Tuple[float, int, int, float]] = []
+        self._pinch_locked_pos: Optional[Tuple[int, int]] = None
+        self._pinch_locked_time_ns: int = 0
+        self._pinch_lock_active: bool = False
 
         # Subscribe to coordinator safety transitions to reset filter, intent, and dwell state on suspension or disarm
         self.coordinator.register_state_callback(self._on_safety_transition)
 
     def _on_safety_transition(self, event: StateTransitionEvent) -> None:
-        """Reset latch, filter, intent, and dwell state on suspension, disarm, or emergency stop."""
+        """Reset latch, lock, filter, intent, and dwell state on suspension, disarm, or emergency stop."""
         if event.new_state != ControlState.ACTIVE_CONTROL:
             self._latched_cursor_pos = None
+            self._pinch_locked_pos = None
+            self._pinch_lock_active = False
+            self._pos_history.clear()
             self.mapper.reset()
             if self.filter is not None:
                 self.filter.reset()
@@ -94,6 +109,9 @@ class ActionDispatcher:
     def reset_for_camera_reconnect(self) -> None:
         """Reset all stateful detectors, filters, and timers when camera reconnects or shuts down."""
         self._latched_cursor_pos = None
+        self._pinch_locked_pos = None
+        self._pinch_lock_active = False
+        self._pos_history.clear()
         self.mapper.reset()
         self.pinch_detector.reset()
         self.scroll_detector.reset()
@@ -172,8 +190,63 @@ class ActionDispatcher:
                 fc_val = 0.0
                 speed_val = 0.0
 
-            # 4. Pinch-onset target latching (if enabled)
-            if self.latch_enabled:
+            # 4. Coordinate latching / Pinch-onset coordinate locking
+            if self.pinch_lock_enabled:
+                # Record current frame in rolling history buffer
+                self._pos_history.append((t_sec, smooth_screen_x, smooth_screen_y, pinch_dist))
+                # Prune history older than lookback window
+                cutoff_t = t_sec - max(0.5, self.pinch_lock_history_s * 3.0)
+                while self._pos_history and self._pos_history[0][0] < cutoff_t:
+                    self._pos_history.pop(0)
+
+                if pinch_event == PinchEvent.PINCH_DOWN:
+                    # Genuine pinch-onset transition: find last valid pre-pinch position
+                    # Look backwards in history within pinch_lock_history_s for the most uncurled frame (maximum pinch_dist)
+                    locked_x, locked_y = smooth_screen_x, smooth_screen_y
+                    window_start = t_sec - self.pinch_lock_history_s
+                    max_reach = self.pinch_lock_radius_px * 2.0
+
+                    candidates = [
+                        h for h in self._pos_history[:-1]
+                        if h[0] >= window_start and math.hypot(h[1] - smooth_screen_x, h[2] - smooth_screen_y) <= max_reach
+                    ]
+                    if candidates:
+                        best_cand = max(candidates, key=lambda h: (h[3], h[0]))
+                        locked_x, locked_y = best_cand[1], best_cand[2]
+                    elif len(self._pos_history) >= 2:
+                        prev_f = self._pos_history[-2]
+                        if math.hypot(prev_f[1] - smooth_screen_x, prev_f[2] - smooth_screen_y) <= max_reach:
+                            locked_x, locked_y = prev_f[1], prev_f[2]
+
+                    self._pinch_locked_pos = (locked_x, locked_y)
+                    self._pinch_locked_time_ns = t_now
+                    self._pinch_lock_active = True
+                    cursor_x, cursor_y = self._pinch_locked_pos
+                elif pinch_event == PinchEvent.PINCH_HOLD and self._pinch_lock_active and self._pinch_locked_pos is not None:
+                    lx, ly = self._pinch_locked_pos
+                    dist = math.hypot(smooth_screen_x - lx, smooth_screen_y - ly)
+                    dt = (t_now - self._pinch_locked_time_ns) / 1e9
+                    if dist <= self.pinch_lock_radius_px and dt <= self.pinch_lock_timeout_s:
+                        cursor_x, cursor_y = self._pinch_locked_pos
+                    else:
+                        # Deliberate drag motion or selection interval expired -> release lock
+                        self._pinch_lock_active = False
+                        self._pinch_locked_pos = None
+                        cursor_x, cursor_y = smooth_screen_x, smooth_screen_y
+                elif pinch_event == PinchEvent.PINCH_UP:
+                    if self._pinch_locked_pos is not None:
+                        cursor_x, cursor_y = self._pinch_locked_pos
+                    else:
+                        cursor_x, cursor_y = smooth_screen_x, smooth_screen_y
+                    self._pinch_lock_active = False
+                    self._pinch_locked_pos = None
+                elif pinch_event == PinchEvent.NONE:
+                    self._pinch_lock_active = False
+                    self._pinch_locked_pos = None
+                    cursor_x, cursor_y = smooth_screen_x, smooth_screen_y
+                else:
+                    cursor_x, cursor_y = smooth_screen_x, smooth_screen_y
+            elif self.latch_enabled:
                 if pinch_event == PinchEvent.PINCH_DOWN:
                     self._latched_cursor_pos = (smooth_screen_x, smooth_screen_y)
                     self._latched_time_ns = t_now
@@ -240,7 +313,8 @@ class ActionDispatcher:
             elif pinch_event == PinchEvent.PINCH_DOWN:
                 gesture_name = "PINCH_CLICK"
             elif pinch_event == PinchEvent.PINCH_HOLD:
-                gesture_name = "PINCH_LATCH" if self._latched_cursor_pos is not None else "PINCH_DRAG"
+                is_held = (self._pinch_locked_pos is not None) if self.pinch_lock_enabled else (self._latched_cursor_pos is not None)
+                gesture_name = "PINCH_LATCH" if is_held else "PINCH_DRAG"
             elif pinch_event == PinchEvent.PINCH_UP:
                 gesture_name = "PINCH_RELEASE"
             elif dwell_event == DwellEvent.DWELL_CLICK:
@@ -305,8 +379,11 @@ class ActionDispatcher:
                 gesture_name = "TRACKING_GRACE"
                 dispatched = False
             else:
-                # Grace period expired or control suspended: clear latch and release held buttons
+                # Grace period expired or control suspended: clear latch, lock, and release held buttons
                 self._latched_cursor_pos = None
+                self._pinch_locked_pos = None
+                self._pinch_lock_active = False
+                self._pos_history.clear()
                 pinch_evt, _ = self.pinch_detector.update(None)
                 self.scroll_detector.reset()
                 gesture_name = "NONE"

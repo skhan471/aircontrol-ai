@@ -363,6 +363,10 @@ class MainWindow(QMainWindow):
             latch_timeout_s=self.config.gesture.latch_timeout_s,
             intent_classifier=self.intent_classifier,
             dwell_detector=self.dwell_detector,
+            pinch_lock_enabled=self.config.gesture.pinch_lock_enabled,
+            pinch_lock_history_s=self.config.gesture.pinch_lock_history_s,
+            pinch_lock_radius_px=self.config.gesture.pinch_lock_radius_px,
+            pinch_lock_timeout_s=self.config.gesture.pinch_lock_timeout_s,
         )
         self.recorder = SessionRecorder(
             config=self.config,

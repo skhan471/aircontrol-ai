@@ -117,6 +117,10 @@ def create_pipeline_for_preset(
         latch_timeout_s=config.gesture.latch_timeout_s,
         intent_classifier=intent_inst,
         dwell_detector=dwell_inst,
+        pinch_lock_enabled=config.gesture.pinch_lock_enabled,
+        pinch_lock_history_s=config.gesture.pinch_lock_history_s,
+        pinch_lock_radius_px=config.gesture.pinch_lock_radius_px,
+        pinch_lock_timeout_s=config.gesture.pinch_lock_timeout_s,
     )
     return dispatcher, coordinator, backend
 
