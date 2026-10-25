@@ -52,6 +52,7 @@ M4_PRESETS: List[str] = [
     "m4_dwell",
     "m4_full",
     "m4_precision",
+    "m4_pinch_lock",
 ]
 
 FROZEN_M3_EXPECTED_SHA256: Dict[str, str] = {
@@ -951,14 +952,17 @@ def generate_comparison_plot(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     presets = M4_PRESETS
-    labels = [
-        "m3_pinch\n(Frozen)",
-        "m4_rule\n(Intent)",
-        "m4_dwell\n(Dwell)",
-        "m4_full\n(Intent+Dwell)",
-        "m4_prec\n(Precision)",
-    ][:len(presets)]
-    colors = ["#4c72b0", "#55a868", "#dd8452", "#c44e52", "#8172b3"][:len(presets)]
+    label_map = {
+        "m3_pinch_aware": "m3_pinch\n(Frozen)",
+        "m4_rule_intent": "m4_rule\n(Intent)",
+        "m4_dwell": "m4_dwell\n(Dwell)",
+        "m4_full": "m4_full\n(Intent+Dwell)",
+        "m4_precision": "m4_prec\n(Precision)",
+        "m4_pinch_lock": "m4_lock\n(PinchLock)",
+    }
+    color_palette = ["#4c72b0", "#55a868", "#dd8452", "#c44e52", "#8172b3", "#4b0082", "#17becf", "#bcbd22"]
+    labels = [label_map.get(p, p.replace("_", "\n")) for p in presets]
+    colors = [color_palette[i % len(color_palette)] for i in range(len(presets))]
 
     acq_means = [synthetic_results[p]["target_acquisition_time_ms"]["mean"] for p in presets]
     acq_err_lo = [
@@ -1099,11 +1103,11 @@ def format_markdown_comparison_table(
         "",
     ])
 
-    if physical_human.get("status") == "COMPLETED":
+    if physical_human.get("status") == "COMPLETED" or any(len(v) > 0 for v in physical_human.get("evaluated_sessions_by_preset", {}).values()):
         eval_sessions = physical_human.get("evaluated_sessions_by_preset", {})
-        # 3.1 Eight-Session Physical Data Integrity Matrix (and Precision Pilot Sessions)
+        # 3.1 Physical Data Integrity Matrix (All Qualifying Sessions)
         lines.extend([
-            "### 3.1 Eight-Session Physical Data Integrity Matrix (and Precision Pilot Sessions)",
+            "### 3.1 Physical Data Integrity Matrix (All Qualifying Complete Sessions)",
             "",
             "| Session File | Preset | Tag | Role | Seed | Delivered FPS | Tracked % | Monotonic | Completed Trials | Protocol Status |",
             "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",

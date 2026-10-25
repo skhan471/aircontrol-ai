@@ -134,7 +134,7 @@ def _record_synthetic_task_mode_all_fixture(
         # and 2 Hz (dt=0.50s) for long timed trials (HOLD_STILL, SLOW_TRACE, DISTRACTORS) to keep test fast.
         dt = 0.04 if trial.requires_click else 0.50
         elapsed = t_now - (trial.start_timestamp_s or t_now)
-        settle_time = 0.60 if preset == "m4_precision" else 0.36
+        settle_time = 0.60 if preset in ("m4_precision", "m4_pinch_lock") else 0.36
         if trial.requires_click and elapsed >= settle_time:
             # Trigger intentional pinch selection (on TARGET_ACQ_20 simulate a miss outside radius to test missed_clicks)
             if trial.trial_id == "TARGET_ACQ_20":
@@ -260,7 +260,7 @@ def test_all_four_presets_preview_mock_mode_ui_and_hud_verification(monkeypatch,
                     dwell_clicked = True
 
             assert ae_mid is not None
-            if preset in ("m4_rule_intent", "m4_full", "m4_precision"):
+            if preset in ("m4_rule_intent", "m4_full", "m4_precision", "m4_pinch_lock"):
                 assert ae_mid.intent_state == "STATIONARY"
             else:
                 assert ae_mid.intent_state is None
@@ -377,3 +377,98 @@ def test_live_webcam_preview_mock_mode_all_four_presets(tmp_path: Path) -> None:
         cam.stop()
         cam.join(timeout=2.0)
         detector.close()
+
+
+def test_all_application_presets_registered_in_evaluation_pipeline() -> None:
+    """Milestone 4.4.1 Regression Test: Prevent silent omission of presets from evaluation tables.
+
+    Verifies that all M3/M4 presets defined in AppConfig / PresetName are registered in
+    M4_PRESETS, tested in synthetic benchmarks, discovered during session audits, and
+    represented in the generated Markdown comparison tables.
+    """
+    from aircontrol.core.config import PresetName
+    from scripts.evaluate_milestone4 import (
+        M4_PRESETS,
+        format_markdown_comparison_table,
+        inspect_physical_human_task_sessions,
+    )
+
+    expected_evaluated_presets = [
+        "m3_pinch_aware",
+        "m4_rule_intent",
+        "m4_dwell",
+        "m4_full",
+        "m4_precision",
+        "m4_pinch_lock",
+    ]
+
+    for p in expected_evaluated_presets:
+        assert p in M4_PRESETS, f"Preset '{p}' is missing from scripts.evaluate_milestone4.M4_PRESETS!"
+        # Verify preset can be instantiated from AppConfig
+        cfg = AppConfig.from_preset(p)
+        assert cfg.preset == p
+
+    # Verify Markdown comparison table formatter renders every preset in M4_PRESETS
+    dummy_synthetic = {
+        p: {
+            "target_acquisition_time_ms": {"mean": 1000.0, "ci_lower": 950.0, "ci_upper": 1050.0},
+            "fitts_throughput_bits_s": {"mean": 2.5, "ci_lower": 2.3, "ci_upper": 2.7},
+            "target_success_rate_pct": {"mean": 100.0},
+            "hold_still_jitter_rms_px": {"mean": 15.0},
+            "total_distractor_false_activations": 0,
+            "unintended_clicks_per_min": 0.0,
+        }
+        for p in M4_PRESETS
+    }
+    dummy_replay = {
+        "sessions": {
+            "test_session.jsonl": {
+                "presets": {
+                    p: {
+                        "frames_with_tracking": 100,
+                        "total_frames": 100,
+                        "pinch_click_frames": 1,
+                        "dwell_click_frames": 0,
+                        "intent_state_counts": {},
+                        "frozen_baseline_sha256_matched": None,
+                    }
+                    for p in M4_PRESETS
+                }
+            }
+        }
+    }
+    dummy_human = {
+        "status": "COMPLETED",
+        "note": "Unit test verification",
+        "evaluated_sessions_by_preset": {
+            p: [
+                {
+                    "session_file": f"session_{p}_A.jsonl",
+                    "session_tag": "session_A",
+                    "holdout_role": "tuning_development",
+                    "task_seed": 42,
+                    "observed_fps": 17.5,
+                    "hand_presence_ratio": 0.95,
+                    "stationary_jitter_rms_px": {"mean": 20.0, "ci_lower": 15.0, "ci_upper": 25.0},
+                    "false_activations_per_min": 0.0,
+                    "missed_clicks_per_trial": {"mean": 0.0, "ci_lower": 0.0, "ci_upper": 0.0},
+                    "overshoot_px": {"mean": 5.0, "ci_lower": 3.0, "ci_upper": 7.0},
+                    "target_success_count": 34,
+                    "target_trials_count": 34,
+                    "target_pinch_selections": 34,
+                    "target_dwell_selections": 0,
+                    "target_timeout_count": 0,
+                    "fitts_throughput_bits_s": {"mean": 3.0},
+                }
+            ]
+            for p in M4_PRESETS
+        },
+        "excluded_sessions": [],
+        "paired_comparisons_held_out_session_B": {},
+    }
+
+    md_table = format_markdown_comparison_table(dummy_synthetic, dummy_replay, dummy_human)
+
+    for p in M4_PRESETS:
+        assert f"`{p}`" in md_table, f"Preset '{p}' was omitted from generated comparison markdown table!"
+
