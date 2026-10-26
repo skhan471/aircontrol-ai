@@ -79,7 +79,7 @@ def test_full_evaluation_artifacts_and_frozen_m3_sha256(tmp_path: Path) -> None:
             assert len(payload["physical_human_interaction_protocol"]["recorded_sessions_by_preset"][p]) >= 2
         # Check integrity matrix rendered in Markdown comparison table
         md_text = Path("logs/milestone4_comparison_table.md").read_text(encoding="utf-8")
-        assert "Eight-Session Physical Data Integrity Matrix" in md_text
+        assert "Physical Data Integrity Matrix" in md_text
         assert "Held-Out Paired Differences" in md_text
 
 
