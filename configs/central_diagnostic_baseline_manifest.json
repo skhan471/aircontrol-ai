@@ -44,6 +44,13 @@
   },
   "preserved_artifacts": [
     {
+      "path": "logs/session_fullscreen_stageA_run1.jsonl",
+      "backup_path": "logs/backups/m4_fullscreen_stageA/session_fullscreen_stageA_run1.jsonl",
+      "size_bytes": 3270976,
+      "sha256": "c3861a2e674162e4f5f7657505c194a83309197efd4545ebf16592a9d2e030e6",
+      "role": "Stage A 9-point full-screen physical validation recording (run1: 8/9 SUCCESS, 1 MISS on Trial 9 carryover bounce)"
+    },
+    {
       "path": "logs/session_diagnostic_central_run3.jsonl",
       "backup_path": "logs/backups/m4_central_diagnostic_verified/session_diagnostic_central_run3.jsonl",
       "size_bytes": 2110284,

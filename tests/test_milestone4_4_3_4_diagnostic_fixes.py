@@ -591,6 +591,47 @@ class TestFullScreenCoordinateAlignmentAndStagedValidation:
         assert runner_a._current_idx == 1
         assert runner_a.trials[0].outcome == "SUCCESS"
 
+    def test_stageA_run1_preservation_and_trial09_carryover_bounce_fix(self):
+        import json
+
+        p = Path("logs/session_fullscreen_stageA_run1.jsonl")
+        p_bak = Path("logs/backups/m4_fullscreen_stageA/session_fullscreen_stageA_run1.jsonl")
+        assert p.is_file()
+        assert p_bak.is_file()
+        expected_sha = "c3861a2e674162e4f5f7657505c194a83309197efd4545ebf16592a9d2e030e6"
+        assert hashlib.sha256(p.read_bytes()).hexdigest() == expected_sha
+        assert hashlib.sha256(p_bak.read_bytes()).hexdigest() == expected_sha
+
+        records = [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
+        runner = InteractionTaskRunner(
+            task_mode="TARGET_ACQUISITION",
+            screen_size=(1920, 1080),
+            validation_stage="STAGE_A",
+        )
+        # Replay all recorded frames from trial 1 start (rec=74) through rec=575
+        for rec in records[74:576]:
+            if rec.get("type") != "frame":
+                continue
+            ts_s = rec["timestamps"]["dispatch_end_ns"] * 1e-9
+            cur = tuple(rec["cursor_screen"])
+            runner.step(
+                timestamp_s=ts_s,
+                cursor_pos=(int(cur[0]), int(cur[1])),
+                has_hand=bool(rec["has_tracking"]),
+                gesture_name=str(rec["gesture"]),
+                action_dispatched=bool(rec["action_dispatched"]),
+            )
+            if runner.is_finished:
+                break
+
+        assert runner.is_finished is True
+        assert all(t.outcome == "SUCCESS" for t in runner.trials)
+        t9 = runner.trials[8]
+        assert t9.trial_id == "TARGET_ACQ_STAGE_A_09"
+        assert t9.outcome == "SUCCESS"
+        assert t9.selection_pos == (255, 561)
+        assert t9.selection_error_px == pytest.approx(25.81, abs=0.05)
+
 
 class TestReadinessAndSafetyControls:
     """Verify trial timer readiness guard and safety controls (emergency stop, disarm, tracking loss, release_all)."""

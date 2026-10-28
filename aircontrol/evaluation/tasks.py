@@ -137,6 +137,7 @@ class InteractionTaskRunner:
         self._active_task_name: Optional[str] = None
         self._pinch_down_pos: Optional[Tuple[int, int]] = None
         self._trial_armed: bool = False
+        self._open_hover_accum_s: float = 0.0
         self._prev_is_on_target: bool = False
         self._trial_first_click_recorded: bool = False
         self._prev_step_time_s: Optional[float] = None
@@ -461,6 +462,7 @@ class InteractionTaskRunner:
         self._pinch_down_pos = None
         self._prev_has_hand = True
         self._trial_armed = False
+        self._open_hover_accum_s = 0.0
         self._prev_is_on_target = False
         self._trial_first_click_recorded = False
         self._prev_step_time_s = timestamp_s
@@ -720,10 +722,17 @@ class InteractionTaskRunner:
             else:
                 human_intent_label = "MOVING"
 
-        # Arm trial selection after initial settling debounce to prevent carryover click from preceding trial/frame
+        # Arm trial selection after initial open-hand settling debounce (>= 0.15s of HOVER)
+        # to prevent carryover pinch hold or un-pinching release bounce from preceding trial/frame
         if not self._trial_armed:
-            if elapsed_s >= 0.15 or not action_dispatched:
+            if has_hand and gesture_name == "HOVER":
+                self._open_hover_accum_s += dt
+                if self._open_hover_accum_s >= 0.15 or not action_dispatched:
+                    self._trial_armed = True
+            elif self._current_idx == 0 and not action_dispatched:
                 self._trial_armed = True
+            else:
+                self._open_hover_accum_s = 0.0
 
         click_occurred = (
             action_dispatched
