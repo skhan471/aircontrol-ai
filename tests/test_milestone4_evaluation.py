@@ -260,7 +260,7 @@ def test_all_four_presets_preview_mock_mode_ui_and_hud_verification(monkeypatch,
                     dwell_clicked = True
 
             assert ae_mid is not None
-            if preset in ("m4_rule_intent", "m4_full", "m4_precision", "m4_pinch_lock"):
+            if preset in ("m4_rule_intent", "m4_full", "m4_precision", "m4_pinch_lock", "m4_calibrated"):
                 assert ae_mid.intent_state == "STATIONARY"
             else:
                 assert ae_mid.intent_state is None

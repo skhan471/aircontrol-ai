@@ -47,6 +47,7 @@ PresetName = Literal[
     "m4_full",
     "m4_precision",
     "m4_pinch_lock",
+    "m4_calibrated",
 ]
 
 
@@ -201,6 +202,15 @@ class MappingConfig(BaseModel):
     calibration_offset_y: float = Field(default=0.0, description="Normalized vertical calibration offset")
     calibration_scale_x: float = Field(default=1.0, gt=0.0, description="Horizontal calibration scale")
     calibration_scale_y: float = Field(default=1.0, gt=0.0, description="Vertical calibration scale")
+    calibration_file: Optional[str] = Field(default=None, description="Path to active reachability calibration JSON")
+    calibration_version: str = Field(default="1.0.0", description="Calibration schema version")
+    calibration_valid: bool = Field(default=False, description="Whether calibration parameters are currently valid")
+    calibration_invalidation_reason: Optional[str] = Field(default=None, description="Reason why calibration was invalidated or rejected")
+    calibration_screen_width: Optional[int] = Field(default=None, description="Calibrated screen width")
+    calibration_screen_height: Optional[int] = Field(default=None, description="Calibrated screen height")
+    calibration_camera_width: Optional[int] = Field(default=None, description="Calibrated camera width")
+    calibration_camera_height: Optional[int] = Field(default=None, description="Calibrated camera height")
+    allow_partial_calibration: bool = Field(default=False, description="Allow partial reachability calibration for diagnostic runs (default: False, requires 9/9)")
 
 
 # Backwards compatibility alias
@@ -420,6 +430,38 @@ class AppConfig(BaseModel):
             data["gesture"]["pinch_lock_timeout_s"] = 0.25
             data["intent"]["press_threshold"] = 0.28
             data["intent"]["release_threshold"] = 0.38
+            data["intent"]["enabled"] = True
+            data["dwell"]["enabled"] = False
+            data["dwell"]["dwell_duration_ms"] = 800.0
+            data["dwell"]["move_cancel_radius_px"] = 22.0
+            data["dwell"]["rearm_distance_px"] = 45.0
+            data["dwell"]["cooldown_ms"] = 250.0
+            data["dwell"]["require_stationary_intent"] = True
+            data["filters"]["filter_type"] = "one_euro"
+            data["filters"]["fc_min"] = 0.5
+            data["filters"]["beta"] = 0.007
+            data["filters"]["d_cutoff"] = 1.0
+            data["filters"]["pinch_stabilization"] = True
+        elif preset_name == "m4_calibrated":
+            # Milestone 4.4.3: Controlled reachability calibration and selection recovery
+            data["mapping"]["anchor"] = "INDEX_MCP"
+            data["mapping"]["precision_gain_enabled"] = True
+            data["mapping"]["fine_speed_threshold_px_s"] = 120.0
+            data["mapping"]["fine_gain"] = 0.45
+            data["mapping"]["ballistic_gain"] = 1.15
+            data["gesture"]["latch_enabled"] = True
+            data["gesture"]["latch_radius_px"] = 18
+            data["gesture"]["latch_timeout_s"] = 0.20
+            data["gesture"]["hysteresis_enabled"] = True
+            data["gesture"]["rearm_enabled"] = True
+            data["gesture"]["press_threshold"] = 0.32
+            data["gesture"]["release_threshold"] = 0.40
+            data["gesture"]["pinch_lock_enabled"] = True
+            data["gesture"]["pinch_lock_history_s"] = 0.15
+            data["gesture"]["pinch_lock_radius_px"] = 30
+            data["gesture"]["pinch_lock_timeout_s"] = 0.45
+            data["intent"]["press_threshold"] = 0.32
+            data["intent"]["release_threshold"] = 0.40
             data["intent"]["enabled"] = True
             data["dwell"]["enabled"] = False
             data["dwell"]["dwell_duration_ms"] = 800.0

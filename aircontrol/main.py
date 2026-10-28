@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication
 
 from aircontrol.core.config import AppConfig
 from aircontrol.core.logger import configure_logging, get_logger
+from aircontrol.evaluation.tasks import TASK_MODES
 from aircontrol.ui.main_window import MainWindow
 
 logger = get_logger("main")
@@ -28,6 +29,7 @@ def parse_args() -> argparse.Namespace:
             "m4_full",
             "m4_precision",
             "m4_pinch_lock",
+            "m4_calibrated",
         ],
         default="m3_pinch_aware",
         help="Preset configuration (default: m3_pinch_aware)",
@@ -45,7 +47,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--fourcc", type=str, default="MJPG", help="Preferred camera FOURCC codec (default: MJPG)")
     parser.add_argument(
         "--task-mode",
-        choices=["HOLD_STILL", "SLOW_TRACE", "PINCH_ON_TARGET", "DISTRACTORS", "TARGET_ACQUISITION", "ALL"],
+        choices=list(TASK_MODES),
         default=None,
         help="Run standardized interaction task protocol with ground-truth JSONL logging",
     )
@@ -55,6 +57,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mock-backend", action="store_true", help="Force MockActionBackend without OS injection")
     parser.add_argument("--synthetic", action="store_true", help="Force synthetic video generator")
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug logging")
+    parser.add_argument("--multi-attempt", action="store_true", help="Enable multi-attempt acquisition mode in task protocol")
+    parser.add_argument("--calibration-file", type=str, default=None, help="Path to 9-point reachability calibration JSON")
     return parser.parse_args()
 
 
@@ -112,8 +116,13 @@ def main() -> int:
         task_seed=args.task_seed,
         session_tag=args.session_tag,
         output_path=Path(args.output) if args.output else None,
+        multi_attempt=args.multi_attempt,
+        calibration_file=Path(args.calibration_file) if args.calibration_file else None,
     )
-    window.show()
+    if args.task_mode:
+        window.showMaximized()
+    else:
+        window.show()
 
     logger.info("AirControl AI application event loop running")
     return app.exec()

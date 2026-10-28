@@ -87,6 +87,7 @@ class PipelineWorker(QThread):
         self.preset_name = preset_name
         self.debug_mode = debug_mode
         self.task_runner = task_runner
+        self.latest_task_overlay: Optional[dict] = None
         self._running = True
 
         # Rolling window history for FPS and latency stats (60 frames)
@@ -160,10 +161,18 @@ class PipelineWorker(QThread):
                                 "intended_action": tr0.intended_action,
                             }
                         if task_overlay is not None and self.dispatcher is not None and getattr(self.dispatcher, "mapper", None) is not None:
-                            task_overlay["active_margin_x"] = self.dispatcher.mapper.active_margin_x
-                            task_overlay["active_margin_y"] = self.dispatcher.mapper.active_margin_y
-                            task_overlay["mirror_x"] = self.dispatcher.mapper.mirror_x
-                            task_overlay["mirror_y"] = self.dispatcher.mapper.mirror_y
+                            mapper = self.dispatcher.mapper
+                            task_overlay["active_margin_x"] = mapper.active_margin_x
+                            task_overlay["active_margin_y"] = mapper.active_margin_y
+                            task_overlay["mirror_x"] = mapper.mirror_x
+                            task_overlay["mirror_y"] = mapper.mirror_y
+                            task_overlay["calibration_scale_x"] = mapper.calibration_scale_x
+                            task_overlay["calibration_scale_y"] = mapper.calibration_scale_y
+                            task_overlay["calibration_offset_x"] = mapper.calibration_offset_x
+                            task_overlay["calibration_offset_y"] = mapper.calibration_offset_y
+                            task_overlay["precision_gain_enabled"] = mapper.precision_gain_enabled
+                            task_overlay["render_in_viewport"] = True
+                        self.latest_task_overlay = task_overlay
                     t_loop_end_ns = time.perf_counter_ns()
                     loop_ms = (t_loop_end_ns - t_loop_start_ns) / 1_000_000.0
                     if self.recorder is not None:
@@ -263,6 +272,8 @@ class MainWindow(QMainWindow):
         task_seed: int = 42,
         session_tag: Optional[str] = None,
         output_path: Optional[Path] = None,
+        multi_attempt: bool = False,
+        calibration_file: Optional[Path] = None,
     ) -> None:
         super().__init__()
         self.config = config or AppConfig()
@@ -270,6 +281,8 @@ class MainWindow(QMainWindow):
         self.task_seed = task_seed
         self.session_tag = session_tag
         self.output_path = output_path
+        self.multi_attempt = bool(multi_attempt)
+        self.calibration_file = calibration_file
         self.setWindowTitle(f"AirControl AI — Touchless Air-Mouse (Milestone 4: {self.config.preset})")
         self.resize(1100, 740)
         self.setMinimumSize(800, 560)
@@ -368,6 +381,23 @@ class MainWindow(QMainWindow):
             pinch_lock_radius_px=self.config.gesture.pinch_lock_radius_px,
             pinch_lock_timeout_s=self.config.gesture.pinch_lock_timeout_s,
         )
+
+        # Milestone 4.4.3 & 4.4.3.2: Apply optional reachability calibration file to mapper AND config before recorder starts
+        if self.calibration_file and Path(self.calibration_file).is_file():
+            import json
+            from aircontrol.evaluation.calibration import apply_calibration_to_mapper
+            try:
+                calib_dict = json.loads(Path(self.calibration_file).read_text(encoding="utf-8"))
+                allow_part = getattr(self.config.mapping, "allow_partial_calibration", False)
+                applied = apply_calibration_to_mapper(self.mapper, calib_dict, app_config=self.config, allow_partial=allow_part)
+                if applied:
+                    self.config.mapping.calibration_file = str(self.calibration_file)
+                    logger.info("Successfully applied reachability calibration from %s", self.calibration_file)
+                else:
+                    logger.warning("Failed to apply calibration from %s: %s", self.calibration_file, self.mapper.calibration_invalidation_reason)
+            except Exception as e:
+                logger.error("Error loading calibration file %s: %s", self.calibration_file, e)
+
         self.recorder = SessionRecorder(
             config=self.config,
             file_path=self.output_path,
@@ -385,6 +415,7 @@ class MainWindow(QMainWindow):
                 screen_size=(screen_bounds[2], screen_bounds[3]),
                 random_seed=self.task_seed,
                 event_sink=self.recorder.record_task_event,
+                multi_attempt_enabled=self.multi_attempt,
             )
 
         self.capture_thread = VideoCaptureThread(
@@ -667,7 +698,10 @@ class MainWindow(QMainWindow):
                 )
 
         # 1. Update video viewport
-        self.viewport.update_frame(annotated_image)
+        self.viewport.update_frame(
+            annotated_image,
+            task_overlay=getattr(self.worker, "latest_task_overlay", None),
+        )
 
         # 2. Update dashboard cards
         self.dashboard.update_metrics(

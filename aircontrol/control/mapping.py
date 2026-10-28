@@ -55,12 +55,47 @@ class CoordinateMapper:
         self.calibration_scale_x = max(0.1, float(calibration_scale_x))
         self.calibration_scale_y = max(0.1, float(calibration_scale_y))
 
+        # Milestone 4.4.3: Calibration provenance and invalidation
+        self.calibration_valid: bool = False
+        self.calibration_version: str = "1.0.0"
+        self.calibration_screen_width: Optional[int] = None
+        self.calibration_screen_height: Optional[int] = None
+        self.calibration_camera_width: Optional[int] = None
+        self.calibration_camera_height: Optional[int] = None
+        self.calibration_invalidation_reason: Optional[str] = None
+
         # Precision gain velocity tracking state
         self._prev_raw_x: Optional[float] = None
         self._prev_raw_y: Optional[float] = None
         self._prev_out_x: Optional[float] = None
         self._prev_out_y: Optional[float] = None
         self._prev_timestamp_s: Optional[float] = None
+
+    @classmethod
+    def from_config(
+        cls,
+        config: Any,
+        screen_size: Tuple[int, int] = (1920, 1080),
+        screen_origin: Tuple[int, int] = (0, 0),
+    ) -> CoordinateMapper:
+        """Construct CoordinateMapper directly from MappingConfig."""
+        return cls(
+            screen_size=screen_size,
+            screen_origin=screen_origin,
+            anchor=getattr(config, "anchor", "INDEX_MCP"),
+            active_margin_x=getattr(config, "active_margin_x", 0.15),
+            active_margin_y=getattr(config, "active_margin_y", 0.15),
+            mirror_x=getattr(config, "mirror_x", True),
+            mirror_y=getattr(config, "mirror_y", False),
+            precision_gain_enabled=getattr(config, "precision_gain_enabled", False),
+            fine_speed_threshold_px_s=getattr(config, "fine_speed_threshold_px_s", 120.0),
+            fine_gain=getattr(config, "fine_gain", 0.45),
+            ballistic_gain=getattr(config, "ballistic_gain", 1.15),
+            calibration_offset_x=getattr(config, "calibration_offset_x", 0.0),
+            calibration_offset_y=getattr(config, "calibration_offset_y", 0.0),
+            calibration_scale_x=getattr(config, "calibration_scale_x", 1.0),
+            calibration_scale_y=getattr(config, "calibration_scale_y", 1.0),
+        )
 
     def reset(self) -> None:
         """Reset precision gain tracking state on safety suspension, reconnection, or tracking loss."""
@@ -71,15 +106,65 @@ class CoordinateMapper:
         self._prev_timestamp_s = None
 
     def update_screen_size(self, width: int, height: int) -> None:
-        """Update target screen resolution."""
-        self.screen_width = max(1, width)
-        self.screen_height = max(1, height)
+        """Update target screen resolution and invalidate calibration if changed."""
+        new_w = max(1, width)
+        new_h = max(1, height)
+        if self.calibration_valid and self.calibration_screen_width is not None and self.calibration_screen_height is not None:
+            if new_w != self.calibration_screen_width or new_h != self.calibration_screen_height:
+                self.invalidate_calibration(f"Screen resolution changed from {self.calibration_screen_width}x{self.calibration_screen_height} to {new_w}x{new_h}")
+        self.screen_width = new_w
+        self.screen_height = new_h
 
     def update_screen_bounds(self, origin_x: int, origin_y: int, width: int, height: int) -> None:
-        """Update virtual desktop screen bounds and origin."""
+        """Update virtual desktop screen bounds and origin and invalidate calibration if changed."""
+        new_w = max(1, width)
+        new_h = max(1, height)
+        if self.calibration_valid and self.calibration_screen_width is not None and self.calibration_screen_height is not None:
+            if new_w != self.calibration_screen_width or new_h != self.calibration_screen_height:
+                self.invalidate_calibration(f"Screen bounds changed from {self.calibration_screen_width}x{self.calibration_screen_height} to {new_w}x{new_h}")
         self.screen_origin = (origin_x, origin_y)
-        self.screen_width = max(1, width)
-        self.screen_height = max(1, height)
+        self.screen_width = new_w
+        self.screen_height = new_h
+
+    def apply_calibration(
+        self,
+        offset_x: float,
+        offset_y: float,
+        scale_x: float,
+        scale_y: float,
+        screen_size: Tuple[int, int],
+        camera_resolution: Optional[Tuple[int, int]] = None,
+        version: str = "1.0.0",
+    ) -> bool:
+        """Apply validated calibration parameters preserving monotonic mapping and screen-edge accessibility."""
+        if scale_x <= 0.0 or scale_y <= 0.0:
+            raise ValueError(f"Calibration scales must be strictly positive (monotonic), got scale_x={scale_x}, scale_y={scale_y}")
+
+        self.calibration_offset_x = float(np.clip(offset_x, 0.0, 0.8))
+        self.calibration_offset_y = float(np.clip(offset_y, 0.0, 0.8))
+        self.calibration_scale_x = float(np.clip(scale_x, 0.5, 3.0))
+        self.calibration_scale_y = float(np.clip(scale_y, 0.5, 3.0))
+
+        self.calibration_screen_width = screen_size[0]
+        self.calibration_screen_height = screen_size[1]
+        if camera_resolution is not None:
+            self.calibration_camera_width = camera_resolution[0]
+            self.calibration_camera_height = camera_resolution[1]
+
+        self.calibration_version = version
+        self.calibration_valid = True
+        self.calibration_invalidation_reason = None
+        self.precision_gain_enabled = True
+        return True
+
+    def invalidate_calibration(self, reason: str) -> None:
+        """Invalidate active calibration when display geometry or hardware changes."""
+        self.calibration_valid = False
+        self.calibration_invalidation_reason = reason
+        self.calibration_offset_x = 0.0
+        self.calibration_offset_y = 0.0
+        self.calibration_scale_x = 1.0
+        self.calibration_scale_y = 1.0
 
     def get_anchor_point(self, hand: HandLandmarks) -> Point2D:
         """Extract the selected anatomical anchor coordinate from detected hand landmarks."""

@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
+
+
+CALIBRATION_SCHEMA_VERSION = "1.0.0"
 
 
 @dataclass
@@ -52,6 +56,18 @@ class CalibrationResult:
     recommended_scale_y: float
     recommended_offset_x: float
     recommended_offset_y: float
+    calibration_version: str = CALIBRATION_SCHEMA_VERSION
+    camera_resolution: Optional[Tuple[int, int]] = None
+    active_margin_x: float = 0.15
+    active_margin_y: float = 0.15
+    mirror_x: bool = True
+    mirror_y: bool = False
+    operator_id: Optional[str] = None
+    is_valid: bool = True
+    invalidation_reason: Optional[str] = None
+    calibration_completed: bool = True
+    fully_reachable: bool = False
+    production_accepted: bool = False
     point_results: List[Dict[str, Any]] = field(default_factory=list)
     timestamp: str = field(default_factory=lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
 
@@ -88,12 +104,22 @@ class ReachabilityCalibrator:
         target_width_px: float = 64.0,
         dwell_confirm_s: float = 1.0,
         timeout_per_point_s: float = 12.0,
+        camera_resolution: Optional[Tuple[int, int]] = None,
+        active_margin_x: float = 0.15,
+        active_margin_y: float = 0.15,
+        mirror_x: bool = True,
+        mirror_y: bool = False,
     ) -> None:
         self.screen_size = screen_size
         self.preset_name = preset_name
         self.target_width_px = float(target_width_px)
         self.dwell_confirm_s = float(dwell_confirm_s)
         self.timeout_per_point_s = float(timeout_per_point_s)
+        self.camera_resolution = camera_resolution
+        self.active_margin_x = float(active_margin_x)
+        self.active_margin_y = float(active_margin_y)
+        self.mirror_x = bool(mirror_x)
+        self.mirror_y = bool(mirror_y)
 
         scr_w, scr_h = self.screen_size
         self.points: List[CalibrationPointSpec] = []
@@ -315,6 +341,20 @@ class ReachabilityCalibrator:
                 "confirmed_camera_anchor": list(p.confirmed_camera_anchor) if p.confirmed_camera_anchor else None,
             })
 
+        all_completed = all(p.status in ("REACHABLE", "MARGINAL", "UNREACHABLE", "SKIPPED") for p in self.points)
+        is_fully_reachable = (reachable == len(self.points))
+        is_valid = all_completed and (reachable > 0)
+        inval_reason = None
+        if not all_completed:
+            is_valid = False
+            inval_reason = f"Calibration incomplete: {len(self.points) - sum(1 for p in self.points if p.status in ('REACHABLE', 'MARGINAL', 'UNREACHABLE', 'SKIPPED'))} points remaining"
+        elif reachable == 0:
+            is_valid = False
+            inval_reason = "Zero reachable points (0/9)"
+        elif self.camera_resolution is not None and (self.camera_resolution[0] <= 0 or self.camera_resolution[1] <= 0):
+            is_valid = False
+            inval_reason = f"Invalid camera resolution: {self.camera_resolution}"
+
         return CalibrationResult(
             screen_size=self.screen_size,
             preset=self.preset_name,
@@ -332,12 +372,162 @@ class ReachabilityCalibrator:
             recommended_scale_y=round(rec_scale_y, 4),
             recommended_offset_x=round(rec_offset_x, 4),
             recommended_offset_y=round(rec_offset_y, 4),
+            camera_resolution=self.camera_resolution,
+            active_margin_x=self.active_margin_x,
+            active_margin_y=self.active_margin_y,
+            mirror_x=self.mirror_x,
+            mirror_y=self.mirror_y,
+            is_valid=is_valid,
+            invalidation_reason=inval_reason,
+            calibration_completed=all_completed,
+            fully_reachable=is_fully_reachable,
+            production_accepted=bool(is_valid and all_completed and is_fully_reachable),
             point_results=point_dicts,
         )
 
-    def save_json(self, output_path: Path) -> Path:
-        """Serialize calibration results to JSON."""
+    def save_json(self, output_path: Path, result: Optional[CalibrationResult] = None) -> Path:
+        """Serialize calibration results to JSON using atomic write."""
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        res = self.compute_results()
-        output_path.write_text(json.dumps(res.to_dict(), indent=2), encoding="utf-8")
+        res = result if result is not None else self.compute_results()
+        tmp_path = output_path.with_suffix(f".tmp_{int(time.time()*1e6)}")
+        content = json.dumps(res.to_dict(), indent=2)
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, output_path)
         return output_path
+
+
+def validate_calibration_transforms(
+    offset_x: float,
+    offset_y: float,
+    scale_x: float,
+    scale_y: float,
+) -> Tuple[bool, List[str]]:
+    """Validate that calibration transforms preserve monotonic mapping and screen-edge accessibility."""
+    errors = []
+    if scale_x <= 0.0:
+        errors.append(f"scale_x must be strictly positive (monotonic), got {scale_x}")
+    if scale_y <= 0.0:
+        errors.append(f"scale_y must be strictly positive (monotonic), got {scale_y}")
+    if offset_x < 0.0 or offset_x > 0.8:
+        errors.append(f"offset_x must be in [0.0, 0.8], got {offset_x}")
+    if offset_y < 0.0 or offset_y > 0.8:
+        errors.append(f"offset_y must be in [0.0, 0.8], got {offset_y}")
+    if scale_x > 0 and (offset_x + 1.0 / scale_x > 1.25):
+        errors.append(f"Right edge not accessible within camera envelope: offset_x + 1/scale_x = {offset_x + 1.0/scale_x:.2f} > 1.25")
+    return (len(errors) == 0, errors)
+
+
+def validate_calibration_provenance(
+    calib_data: Dict[str, Any],
+    current_screen_size: Tuple[int, int],
+    current_camera_res: Optional[Tuple[int, int]] = None,
+    allow_partial: bool = False,
+) -> Tuple[bool, Optional[str]]:
+    """Verify that calibration provenance matches current runtime screen resolution and camera geometry."""
+    version = calib_data.get("calibration_version", "1.0.0")
+    if version != CALIBRATION_SCHEMA_VERSION:
+        return (False, f"Incompatible calibration schema version: {version} (expected {CALIBRATION_SCHEMA_VERSION})")
+
+    scr = calib_data.get("screen_size")
+    if scr is not None:
+        if tuple(scr) != tuple(current_screen_size):
+            return (
+                False,
+                f"Screen geometry mismatch: calibrated for {scr[0]}x{scr[1]}, currently running on {current_screen_size[0]}x{current_screen_size[1]}",
+            )
+
+    cam = calib_data.get("camera_resolution")
+    if cam is not None:
+        if not (isinstance(cam, (list, tuple)) and len(cam) == 2 and cam[0] > 0 and cam[1] > 0):
+            return (False, f"Invalid camera resolution geometry in calibration: {cam} (must be positive width x height)")
+        if current_camera_res is not None:
+            if tuple(cam) != tuple(current_camera_res):
+                return (
+                    False,
+                    f"Camera geometry mismatch: calibrated on {cam[0]}x{cam[1]}, current camera is {current_camera_res[0]}x{current_camera_res[1]}",
+                )
+
+    if not calib_data.get("is_valid", True):
+        return (False, f"Calibration explicitly invalidated: {calib_data.get('invalidation_reason', 'unknown_reason')}")
+
+    if not calib_data.get("calibration_completed", True):
+        return (False, f"Calibration procedure was incomplete: {calib_data.get('invalidation_reason', 'procedure_incomplete')}")
+
+    points_reachable = calib_data.get("points_reachable")
+    points_total = calib_data.get("points_total", len(NINE_POINT_GRID))
+    if points_reachable is not None:
+        if points_reachable == 0:
+            return (False, "Calibration has zero reachable points (0/9): fail-closed rejection")
+        if not allow_partial and points_reachable < points_total:
+            return (
+                False,
+                f"Partial reachability envelope ({points_reachable}/{points_total} points): strict production acceptance requires 9/9 full reachability",
+            )
+
+    # Check transform parameters
+    valid_tf, tf_errs = validate_calibration_transforms(
+        float(calib_data.get("recommended_offset_x", 0.0)),
+        float(calib_data.get("recommended_offset_y", 0.0)),
+        float(calib_data.get("recommended_scale_x", 1.0)),
+        float(calib_data.get("recommended_scale_y", 1.0)),
+    )
+    if not valid_tf:
+        return (False, f"Invalid calibration transforms: {'; '.join(tf_errs)}")
+
+    return (True, None)
+
+
+def apply_calibration_to_mapper(
+    mapper: Any,
+    calib_dict: Dict[str, Any],
+    app_config: Optional[Any] = None,
+    allow_partial: bool = False,
+) -> bool:
+    """Apply validated calibration data dictionary to a CoordinateMapper instance and optional AppConfig."""
+    ok, err = validate_calibration_provenance(
+        calib_dict,
+        current_screen_size=(mapper.screen_width, mapper.screen_height),
+        allow_partial=allow_partial,
+    )
+    if not ok:
+        mapper.invalidate_calibration(err or "provenance_validation_failed")
+        if app_config is not None:
+            app_config.mapping.calibration_valid = False
+            app_config.mapping.calibration_invalidation_reason = err or "provenance_validation_failed"
+        return False
+
+    # Apply recommended active interaction margins if available
+    if "recommended_active_margin_x" in calib_dict:
+        mapper.active_margin_x = float(calib_dict["recommended_active_margin_x"])
+    if "recommended_active_margin_y" in calib_dict:
+        mapper.active_margin_y = float(calib_dict["recommended_active_margin_y"])
+
+    res = mapper.apply_calibration(
+        offset_x=float(calib_dict.get("recommended_offset_x", 0.0)),
+        offset_y=float(calib_dict.get("recommended_offset_y", 0.0)),
+        scale_x=float(calib_dict.get("recommended_scale_x", 1.0)),
+        scale_y=float(calib_dict.get("recommended_scale_y", 1.0)),
+        screen_size=(mapper.screen_width, mapper.screen_height),
+        camera_resolution=calib_dict.get("camera_resolution"),
+        version=calib_dict.get("calibration_version", "1.0.0"),
+    )
+
+    if res and app_config is not None:
+        app_config.mapping.calibration_offset_x = mapper.calibration_offset_x
+        app_config.mapping.calibration_offset_y = mapper.calibration_offset_y
+        app_config.mapping.calibration_scale_x = mapper.calibration_scale_x
+        app_config.mapping.calibration_scale_y = mapper.calibration_scale_y
+        app_config.mapping.active_margin_x = mapper.active_margin_x
+        app_config.mapping.active_margin_y = mapper.active_margin_y
+        app_config.mapping.calibration_valid = mapper.calibration_valid
+        app_config.mapping.calibration_version = mapper.calibration_version
+        app_config.mapping.calibration_screen_width = mapper.calibration_screen_width
+        app_config.mapping.calibration_screen_height = mapper.calibration_screen_height
+        app_config.mapping.calibration_camera_width = mapper.calibration_camera_width
+        app_config.mapping.calibration_camera_height = mapper.calibration_camera_height
+
+    return res
+

@@ -1,0 +1,92 @@
+{
+  "manifest_version": "1.0.0",
+  "checkpoint_name": "m4-central-diagnostic-verified",
+  "parent_git_revision": "ff6b5b9d2e2b35fa8eab7c86afb9950b4eb786b5",
+  "verified_outcome_summary": {
+    "session_file": "logs/session_diagnostic_central_run3.jsonl",
+    "total_records": 509,
+    "trials_total": 3,
+    "success_count": 3,
+    "miss_count": 0,
+    "timeout_count": 0,
+    "tracking_loss_episodes": 0,
+    "trials": {
+      "DIAG_HOVER_01": {
+        "task_name": "DIAGNOSTIC_HOVER",
+        "outcome": "SUCCESS",
+        "acquisition_time_s": 4.065,
+        "total_time_in_target_s": 3.03,
+        "min_dist_to_target_px": 12.81,
+        "selection_pos": [975, 519],
+        "selection_error_px": 25.81
+      },
+      "DIAG_DWELL_01": {
+        "task_name": "DIAGNOSTIC_DWELL",
+        "outcome": "SUCCESS",
+        "acquisition_time_s": 2.487,
+        "total_time_in_target_s": 1.9,
+        "dwell_duration_s": 1.01,
+        "min_dist_to_target_px": 26.4,
+        "selection_pos": [994, 539],
+        "selection_error_px": 34.01
+      },
+      "DIAG_PINCH_01": {
+        "task_name": "DIAGNOSTIC_PINCH",
+        "outcome": "SUCCESS",
+        "acquisition_time_s": 2.356,
+        "total_time_in_target_s": 1.82,
+        "min_dist_to_target_px": 24.04,
+        "selection_pos": [984, 533],
+        "selection_error_px": 25.0,
+        "clicks_dispatched_in_target": 1
+      }
+    }
+  },
+  "preserved_artifacts": [
+    {
+      "path": "logs/session_diagnostic_central_run3.jsonl",
+      "backup_path": "logs/backups/m4_central_diagnostic_verified/session_diagnostic_central_run3.jsonl",
+      "size_bytes": 2110284,
+      "sha256": "698945d187163ea4b7ac3d68c2ae74eea70ad2971314c1dd01b393ed809cbc31",
+      "role": "Verified 3/3 central diagnostic physical recording (HOVER, DWELL, PINCH)"
+    },
+    {
+      "path": "configs/reachability_calibration_run3.json",
+      "size_bytes": 5494,
+      "sha256": "0256e1e0ff2ebecc92be37658897f704950ba08b3eb5c69af13fc1a74997b8ed",
+      "role": "Verified 9/9 live human reachability calibration"
+    },
+    {
+      "path": "logs/session_diagnostic_central_run2_01.jsonl",
+      "size_bytes": 3882134,
+      "sha256": "e3d0a5f828c0cbbe0bab4407ec6b9b22c993e9ba213a8f60ec76212cc13f5732",
+      "role": "Pre-fix central diagnostic recording (run2_01)"
+    },
+    {
+      "path": "logs/session_diagnostic_central_run2.jsonl",
+      "size_bytes": 2290258,
+      "sha256": "fc84d87c0d01675279d2bab45c053690d663a0e4b4bfaa5afd7e46a1bcfff120",
+      "role": "Pre-fix central diagnostic recording (run2)"
+    },
+    {
+      "path": "logs/session_diagnostic_central_run1.jsonl",
+      "size_bytes": 2371497,
+      "sha256": "f9e1e423641fe988698da39815f02a705570719bdd8fcbe1c1db4020d263defb",
+      "role": "Initial central diagnostic recording (run1)"
+    },
+    {
+      "path": "logs/session_20261019_185033.jsonl",
+      "size_bytes": 2688227,
+      "sha256": "e3bb4c620b9a3581535b88544f3b8e4fc8833e3039a280ec1d947a0edf2f48ff",
+      "frozen_m3_replay_sha256": "bc208596cc369ec23a2c2c624dacd5c577fb7398d8e4030872708aaa1f164073",
+      "role": "Frozen Milestone 3.1 physical benchmark session 1"
+    },
+    {
+      "path": "logs/session_20261020_144134.jsonl",
+      "size_bytes": 6155789,
+      "sha256": "47a626ddb285c682df51cb50408dcb654cd99ef70aab5b7dc4c700c9bb7b6371",
+      "frozen_m3_replay_sha256": "f74f0fd80e4dfec7192776ac5b6350a0502ccd43a94cc047817db7adda50b1cb",
+      "role": "Frozen Milestone 3.1 physical benchmark session 2"
+    }
+  ]
+}

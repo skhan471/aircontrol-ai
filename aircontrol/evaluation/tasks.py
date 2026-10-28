@@ -30,6 +30,10 @@ TASK_MODES: Tuple[str, ...] = (
     "PINCH_ON_TARGET",
     "DISTRACTORS",
     "TARGET_ACQUISITION",
+    "DIAGNOSTIC_HOVER",
+    "DIAGNOSTIC_DWELL",
+    "DIAGNOSTIC_PINCH",
+    "DIAGNOSTIC_CENTRAL",
     "ALL",
 )
 
@@ -80,6 +84,19 @@ class TaskTrialSpec:
     frames_tracked: int = 0
     tracking_loss_episodes: int = 0
 
+    # Multi-attempt acquisition metrics (Milestone 4.4.3 Phase 3)
+    attempts_count: int = 0
+    first_attempt_outcome: Optional[str] = None
+    first_attempt_time_s: Optional[float] = None
+    first_attempt_error_px: Optional[float] = None
+    first_attempt_pos: Optional[Tuple[int, int]] = None
+    first_attempt_gesture: Optional[str] = None
+    eventual_success: Optional[bool] = None
+    target_entries_count: int = 0
+    target_exits_count: int = 0
+    time_to_first_entry_s: Optional[float] = None
+    total_time_in_target_s: float = 0.0
+
 
 class InteractionTaskRunner:
     """Deterministic state machine sequencing standardized interaction tasks and logging ground-truth events."""
@@ -91,11 +108,12 @@ class InteractionTaskRunner:
         random_seed: int = 42,
         event_sink: Optional[Callable[[Dict[str, Any]], None]] = None,
         target_acquisition_trials: int = 24,
+        multi_attempt_enabled: bool = False,
     ) -> None:
         mode_upper = task_mode.strip().upper()
         if mode_upper not in TASK_MODES:
             raise ValueError(f"Unsupported task_mode '{task_mode}'. Valid modes: {TASK_MODES}")
-        if target_acquisition_trials < 20:
+        if mode_upper in ("TARGET_ACQUISITION", "ALL") and target_acquisition_trials < 20:
             raise ValueError(f"TARGET_ACQUISITION requires >= 20 trials, got {target_acquisition_trials}")
 
         self.task_mode = mode_upper
@@ -103,6 +121,8 @@ class InteractionTaskRunner:
         self.random_seed = int(random_seed)
         self.event_sink = event_sink
         self.target_acquisition_trials = target_acquisition_trials
+        self.multi_attempt_enabled = bool(multi_attempt_enabled)
+        self._diagnostic_dwell_accum_s: float = 0.0
 
         self.trials: List[TaskTrialSpec] = self._build_trials()
         self._current_idx: int = 0
@@ -112,6 +132,9 @@ class InteractionTaskRunner:
         self._active_task_name: Optional[str] = None
         self._pinch_down_pos: Optional[Tuple[int, int]] = None
         self._trial_armed: bool = False
+        self._prev_is_on_target: bool = False
+        self._trial_first_click_recorded: bool = False
+        self._prev_step_time_s: Optional[float] = None
         self.emitted_events: List[Dict[str, Any]] = []
 
     def _emit(self, payload: Dict[str, Any]) -> None:
@@ -131,11 +154,12 @@ class InteractionTaskRunner:
         w_scr, h_scr = self.screen_size
         cx, cy = w_scr // 2, h_scr // 2
 
-        sub_modes = (
-            ["HOLD_STILL", "SLOW_TRACE", "PINCH_ON_TARGET", "DISTRACTORS", "TARGET_ACQUISITION"]
-            if self.task_mode == "ALL"
-            else [self.task_mode]
-        )
+        if self.task_mode == "ALL":
+            sub_modes = ["HOLD_STILL", "SLOW_TRACE", "PINCH_ON_TARGET", "DISTRACTORS", "TARGET_ACQUISITION"]
+        elif self.task_mode == "DIAGNOSTIC_CENTRAL":
+            sub_modes = ["DIAGNOSTIC_HOVER", "DIAGNOSTIC_DWELL", "DIAGNOSTIC_PINCH"]
+        else:
+            sub_modes = [self.task_mode]
 
         trials: List[TaskTrialSpec] = []
         for mode in sub_modes:
@@ -290,6 +314,63 @@ class InteractionTaskRunner:
                         )
                     )
                     prev_x, prev_y = tx, ty
+            elif mode == "DIAGNOSTIC_HOVER":
+                # Single large central target, testing 3.0s stationary holding (no click required)
+                trials.append(
+                    TaskTrialSpec(
+                        task_name="DIAGNOSTIC_HOVER",
+                        trial_id="DIAG_HOVER_01",
+                        trial_index=1,
+                        intended_action="HOVER_ON_TARGET",
+                        default_human_intent_label="STATIONARY",
+                        start_pos=(cx, cy),
+                        target_pos=(cx, cy),
+                        target_width_px=160.0,
+                        movement_distance_px=0.0,
+                        fitts_id=0.0,
+                        duration_limit_s=10.0,
+                        requires_click=False,
+                        random_seed=self.random_seed,
+                    )
+                )
+            elif mode == "DIAGNOSTIC_DWELL":
+                # Single large central target, testing 1.0s continuous dwell selection (no click required)
+                trials.append(
+                    TaskTrialSpec(
+                        task_name="DIAGNOSTIC_DWELL",
+                        trial_id="DIAG_DWELL_01",
+                        trial_index=1,
+                        intended_action="DWELL_SELECT_TARGET",
+                        default_human_intent_label="STATIONARY",
+                        start_pos=(cx, cy),
+                        target_pos=(cx, cy),
+                        target_width_px=160.0,
+                        movement_distance_px=0.0,
+                        fitts_id=0.0,
+                        duration_limit_s=10.0,
+                        requires_click=False,
+                        random_seed=self.random_seed,
+                    )
+                )
+            elif mode == "DIAGNOSTIC_PINCH":
+                # Single large central target, testing pinch selection without reach strain
+                trials.append(
+                    TaskTrialSpec(
+                        task_name="DIAGNOSTIC_PINCH",
+                        trial_id="DIAG_PINCH_01",
+                        trial_index=1,
+                        intended_action="PINCH_SELECT_TARGET",
+                        default_human_intent_label="STATIONARY",
+                        start_pos=(cx, cy),
+                        target_pos=(cx, cy),
+                        target_width_px=160.0,
+                        movement_distance_px=0.0,
+                        fitts_id=0.0,
+                        duration_limit_s=10.0,
+                        requires_click=True,
+                        random_seed=self.random_seed,
+                    )
+                )
 
         return trials
 
@@ -324,6 +405,10 @@ class InteractionTaskRunner:
         self._pinch_down_pos = None
         self._prev_has_hand = True
         self._trial_armed = False
+        self._prev_is_on_target = False
+        self._trial_first_click_recorded = False
+        self._prev_step_time_s = timestamp_s
+        self._diagnostic_dwell_accum_s = 0.0
         self._emit({
             "event_subtype": "trial_start",
             "task_name": trial.task_name,
@@ -379,6 +464,16 @@ class InteractionTaskRunner:
             "frames_total": trial.frames_total,
             "frames_tracked": trial.frames_tracked,
             "tracking_loss_episodes": trial.tracking_loss_episodes,
+            "attempts_count": trial.attempts_count,
+            "first_attempt_outcome": trial.first_attempt_outcome,
+            "first_attempt_time_s": trial.first_attempt_time_s,
+            "first_attempt_error_px": trial.first_attempt_error_px,
+            "eventual_success": trial.eventual_success,
+            "target_entries_count": trial.target_entries_count,
+            "target_exits_count": trial.target_exits_count,
+            "time_to_first_entry_s": trial.time_to_first_entry_s,
+            "total_time_in_target_s": round(trial.total_time_in_target_s, 4),
+            "diagnostic_dwell_accum_s": round(self._diagnostic_dwell_accum_s, 4) if trial.task_name == "DIAGNOSTIC_DWELL" else None,
         })
 
         self._current_idx += 1
@@ -440,6 +535,100 @@ class InteractionTaskRunner:
         tx, ty = trial.target_pos
         dist_to_target = math.hypot(cursor_pos[0] - tx, cursor_pos[1] - ty)
         radius = trial.target_width_px / 2.0
+        dt = max(0.0, timestamp_s - (self._prev_step_time_s or timestamp_s))
+        self._prev_step_time_s = timestamp_s
+
+        # Target entry and exit tracking (Milestone 4.4.3 Phase 3)
+        is_on_target = (dist_to_target <= radius) and has_hand
+        was_on_target = self._prev_is_on_target
+        if is_on_target and not was_on_target:
+            trial.target_entries_count += 1
+            if trial.time_to_first_entry_s is None:
+                trial.time_to_first_entry_s = round(elapsed_s, 4)
+            self._emit({
+                "event_subtype": "target_entry",
+                "task_name": trial.task_name,
+                "trial_id": trial.trial_id,
+                "timestamp_s": round(timestamp_s, 6),
+                "timestamp_ns": int(timestamp_s * 1e9),
+                "dist_to_target_px": round(dist_to_target, 2),
+            })
+        elif not is_on_target and was_on_target:
+            trial.target_exits_count += 1
+            self._emit({
+                "event_subtype": "target_exit",
+                "task_name": trial.task_name,
+                "trial_id": trial.trial_id,
+                "timestamp_s": round(timestamp_s, 6),
+                "timestamp_ns": int(timestamp_s * 1e9),
+                "dist_to_target_px": round(dist_to_target, 2),
+            })
+        if is_on_target:
+            trial.total_time_in_target_s += dt
+        self._prev_is_on_target = is_on_target
+
+        # Controlled diagnostic mode evaluation (Milestone 4.4.3.4)
+        diagnostic_succeeded = False
+        if trial.task_name == "DIAGNOSTIC_HOVER":
+            if trial.total_time_in_target_s >= 3.0 and trial.outcome is None:
+                trial.outcome = "SUCCESS"
+                trial.eventual_success = True
+                trial.selection_pos = cursor_pos
+                trial.selection_error_px = dist_to_target
+                trial.selection_gesture = "HOVER_STABILIZE"
+                self._finish_trial(trial, timestamp_s, outcome="SUCCESS")
+                selection_outcome = "SUCCESS"
+                diagnostic_succeeded = True
+        elif trial.task_name == "DIAGNOSTIC_DWELL":
+            if is_on_target:
+                self._diagnostic_dwell_accum_s += dt
+                if self._diagnostic_dwell_accum_s >= 1.0 and trial.outcome is None:
+                    trial.outcome = "SUCCESS"
+                    trial.eventual_success = True
+                    trial.selection_pos = cursor_pos
+                    trial.selection_error_px = dist_to_target
+                    trial.selection_gesture = "DIAGNOSTIC_DWELL_CONFIRM"
+                    self._finish_trial(trial, timestamp_s, outcome="SUCCESS")
+                    selection_outcome = "SUCCESS"
+                    diagnostic_succeeded = True
+            else:
+                self._diagnostic_dwell_accum_s = max(0.0, self._diagnostic_dwell_accum_s - dt * 1.5)
+
+        if diagnostic_succeeded:
+            frame_task_info = {
+                "label_source": "human_task_protocol",
+                "task_name": trial.task_name,
+                "trial_id": trial.trial_id,
+                "trial_index": trial.trial_index,
+                "intended_action": trial.intended_action,
+                "human_intent_label": "STATIONARY",
+                "start_pos": list(trial.start_pos),
+                "target_pos": list(trial.target_pos),
+                "target_width_px": trial.target_width_px,
+                "movement_distance_px": trial.movement_distance_px,
+                "fitts_id": trial.fitts_id,
+                "elapsed_s": round(elapsed_s, 3),
+                "dist_to_target_px": round(dist_to_target, 2),
+                "is_on_target": is_on_target,
+                "hover_accum_s": round(trial.total_time_in_target_s, 4),
+                "diagnostic_dwell_accum_s": round(self._diagnostic_dwell_accum_s, 4) if trial.task_name == "DIAGNOSTIC_DWELL" else None,
+                "selection_attempted": False,
+                "selection_outcome": "SUCCESS",
+            }
+            hud_overlay = {
+                "task_name": trial.task_name,
+                "trial_id": trial.trial_id,
+                "trial_progress": f"{min(self._current_idx + 1, len(self.trials))}/{len(self.trials)}",
+                "target_pos": trial.target_pos,
+                "target_width_px": trial.target_width_px,
+                "screen_size": self.screen_size,
+                "remaining_s": max(0.0, trial.duration_limit_s - elapsed_s),
+                "intended_action": trial.intended_action,
+                "is_on_target": is_on_target,
+                "hover_accum_s": round(trial.total_time_in_target_s, 2),
+                "dwell_progress": 1.0 if trial.task_name == "DIAGNOSTIC_DWELL" else 0.0,
+            }
+            return frame_task_info, hud_overlay
 
         if trial.task_name == "SLOW_TRACE" and has_hand:
             trial.trace_errors_sq.append(dist_to_target ** 2)
@@ -458,12 +647,12 @@ class InteractionTaskRunner:
 
         # Determine protocol-defined human intent label strictly from human action and task phase
         # (NEVER copied from the rule classifier, and decoupled from target-hit success)
-        if trial.task_name == "HOLD_STILL":
+        if trial.task_name in ("HOLD_STILL", "DIAGNOSTIC_HOVER", "DIAGNOSTIC_DWELL"):
             human_intent_label = "STATIONARY"
         elif trial.task_name in ("SLOW_TRACE", "DISTRACTORS"):
             human_intent_label = "MOVING"
         else:
-            # Target-selection trial (PINCH_ON_TARGET or TARGET_ACQUISITION):
+            # Target-selection trial (PINCH_ON_TARGET or TARGET_ACQUISITION or DIAGNOSTIC_PINCH):
             # Ground-truth human intent depends on user action:
             # - If performing pinch transition (initiating/releasing selection): GESTURE_TRANSITION (independent of hit)
             # - If holding/settling on or near target: STATIONARY
@@ -481,12 +670,12 @@ class InteractionTaskRunner:
                 self._trial_armed = True
 
         click_occurred = (
-            action_dispatched
+            (action_dispatched or (trial.task_name == "DIAGNOSTIC_PINCH" and is_pinch_transition))
             and gesture_name in ("PINCH_CLICK", "DWELL_CLICK")
             and self._trial_armed
+            and trial.outcome is None
         )
 
-        is_on_target = (dist_to_target <= radius)
         selection_attempted = False
         selection_outcome = None
 
@@ -495,18 +684,63 @@ class InteractionTaskRunner:
                 trial.false_clicks_count += 1
             else:
                 selection_attempted = True
-                trial.selection_pos = cursor_pos
-                trial.selection_error_px = dist_to_target
-                trial.selection_gesture = gesture_name
-                if is_on_target:
-                    selection_outcome = "SUCCESS"
-                    self._finish_trial(trial, timestamp_s, outcome="SUCCESS")
+                trial.attempts_count += 1
+
+                # Record first attempt telemetry (preserved regardless of multi-attempt setting)
+                if not self._trial_first_click_recorded:
+                    self._trial_first_click_recorded = True
+                    trial.first_attempt_outcome = "SUCCESS" if is_on_target else "MISS"
+                    trial.first_attempt_time_s = round(elapsed_s, 4)
+                    trial.first_attempt_error_px = round(dist_to_target, 2)
+                    trial.first_attempt_pos = cursor_pos
+                    trial.first_attempt_gesture = gesture_name
+
+                if not self.multi_attempt_enabled:
+                    # Strict historical one-shot benchmark mode (exact M4 baseline behavior)
+                    trial.selection_pos = cursor_pos
+                    trial.selection_error_px = dist_to_target
+                    trial.selection_gesture = gesture_name
+                    if is_on_target:
+                        selection_outcome = "SUCCESS"
+                        trial.eventual_success = True
+                        self._finish_trial(trial, timestamp_s, outcome="SUCCESS")
+                    else:
+                        selection_outcome = "MISS"
+                        trial.eventual_success = False
+                        trial.missed_clicks_count += 1
+                        self._finish_trial(trial, timestamp_s, outcome="MISS")
                 else:
-                    selection_outcome = "MISS"
-                    trial.missed_clicks_count += 1
-                    self._finish_trial(trial, timestamp_s, outcome="MISS")
-        elif elapsed_s >= trial.duration_limit_s:
-            outcome = "TIMEOUT" if trial.requires_click else "COMPLETED"
+                    # Optional multi-attempt acquisition mode (Phase 3 recovery)
+                    if is_on_target:
+                        selection_outcome = "SUCCESS"
+                        trial.eventual_success = True
+                        trial.selection_pos = cursor_pos
+                        trial.selection_error_px = dist_to_target
+                        trial.selection_gesture = gesture_name
+                        self._finish_trial(trial, timestamp_s, outcome="SUCCESS")
+                    else:
+                        selection_outcome = "MISS"
+                        trial.missed_clicks_count += 1
+                        self._emit({
+                            "event_subtype": "selection_attempt_miss",
+                            "task_name": trial.task_name,
+                            "trial_id": trial.trial_id,
+                            "attempt_index": trial.attempts_count,
+                            "timestamp_s": round(timestamp_s, 6),
+                            "timestamp_ns": int(timestamp_s * 1e9),
+                            "selection_pos": list(cursor_pos),
+                            "selection_error_px": round(dist_to_target, 2),
+                            "selection_gesture": gesture_name,
+                        })
+        elif trial.outcome is None and elapsed_s >= trial.duration_limit_s:
+            if trial.requires_click:
+                outcome = "TIMEOUT" if trial.attempts_count == 0 else "MISS"
+                trial.eventual_success = False
+            elif trial.task_name in ("DIAGNOSTIC_HOVER", "DIAGNOSTIC_DWELL"):
+                outcome = "TIMEOUT"
+                trial.eventual_success = False
+            else:
+                outcome = "COMPLETED"
             self._finish_trial(trial, timestamp_s, outcome=outcome)
 
         frame_task_info = {
@@ -524,6 +758,8 @@ class InteractionTaskRunner:
             "elapsed_s": round(elapsed_s, 3),
             "dist_to_target_px": round(dist_to_target, 2),
             "is_on_target": is_on_target,
+            "hover_accum_s": round(trial.total_time_in_target_s, 4),
+            "diagnostic_dwell_accum_s": round(self._diagnostic_dwell_accum_s, 4) if trial.task_name == "DIAGNOSTIC_DWELL" else None,
             "selection_attempted": selection_attempted,
             "selection_outcome": selection_outcome,
         }
@@ -531,12 +767,15 @@ class InteractionTaskRunner:
         hud_overlay = {
             "task_name": trial.task_name,
             "trial_id": trial.trial_id,
-            "trial_progress": f"{self._current_idx + 1}/{len(self.trials)}",
+            "trial_progress": f"{min(self._current_idx + 1, len(self.trials))}/{len(self.trials)}",
             "target_pos": trial.target_pos,
             "target_width_px": trial.target_width_px,
             "screen_size": self.screen_size,
             "remaining_s": max(0.0, trial.duration_limit_s - elapsed_s),
             "intended_action": trial.intended_action,
+            "is_on_target": is_on_target,
+            "hover_accum_s": round(trial.total_time_in_target_s, 2),
+            "dwell_progress": min(1.0, max(0.0, self._diagnostic_dwell_accum_s / 1.0)) if trial.task_name == "DIAGNOSTIC_DWELL" else 0.0,
         }
         return frame_task_info, hud_overlay
 

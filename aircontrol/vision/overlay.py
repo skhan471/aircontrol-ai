@@ -283,14 +283,23 @@ def draw_telemetry_hud(
         scr_w, scr_h = task_overlay.get("screen_size", (1920, 1080))
 
         # Project screen target to preview canvas coordinates using inverse coordinate mapping
-        # (accounting for mirroring and active interaction margins)
+        # (accounting for mirroring, active interaction margins, and screen calibration)
         margin_x = float(task_overlay.get("active_margin_x", 0.15))
         margin_y = float(task_overlay.get("active_margin_y", 0.15))
         mirror_x = bool(task_overlay.get("mirror_x", True))
         mirror_y = bool(task_overlay.get("mirror_y", False))
+        scale_x = float(task_overlay.get("calibration_scale_x", 1.0))
+        scale_y = float(task_overlay.get("calibration_scale_y", 1.0))
+        offset_x = float(task_overlay.get("calibration_offset_x", 0.0))
+        offset_y = float(task_overlay.get("calibration_offset_y", 0.0))
+        precision_enabled = bool(task_overlay.get("precision_gain_enabled", False))
 
         u_scr = np.clip(float(t_pos[0]) / max(1.0, float(scr_w - 1)), 0.0, 1.0)
         v_scr = np.clip(float(t_pos[1]) / max(1.0, float(scr_h - 1)), 0.0, 1.0)
+
+        if precision_enabled and scale_x > 0.0 and scale_y > 0.0:
+            u_scr = np.clip((u_scr / scale_x) + offset_x, 0.0, 1.0)
+            v_scr = np.clip((v_scr / scale_y) + offset_y, 0.0, 1.0)
 
         x_m = margin_x + u_scr * (1.0 - 2.0 * margin_x)
         y_m = margin_y + v_scr * (1.0 - 2.0 * margin_y)
@@ -303,37 +312,71 @@ def draw_telemetry_hud(
 
         # Scale target radius to preview canvas dimensions
         r_px = max(8, int(round((t_width / max(1.0, float(scr_w))) * (1.0 - 2.0 * margin_x) * (w - 1) * 0.5)))
-        cv2.circle(canvas, (tx_px, ty_px), r_px, (0, 215, 255), 2, cv2.LINE_AA)
-        cv2.circle(canvas, (tx_px, ty_px), 3, (0, 215, 255), -1, cv2.LINE_AA)
-        cv2.line(canvas, (tx_px - 8, ty_px), (tx_px + 8, ty_px), (0, 215, 255), 1, cv2.LINE_AA)
-        cv2.line(canvas, (tx_px, ty_px - 8), (tx_px, ty_px + 8), (0, 215, 255), 1, cv2.LINE_AA)
+        is_on_tgt = bool(task_overlay.get("is_on_target", False))
+        target_color = (0, 255, 0) if is_on_tgt else (0, 215, 255)
+        target_thick = 3 if is_on_tgt else 2
+        render_in_viewport = bool(task_overlay.get("render_in_viewport", False))
 
-        # Draw mapped cursor position marker on preview canvas for closed-loop visual control
-        if has_action and action_event is not None:
-            cur_pos = getattr(action_event, "cursor_pos", None)
-            if cur_pos is not None and cur_pos != (0, 0):
-                c_u = np.clip(float(cur_pos[0]) / max(1.0, float(scr_w - 1)), 0.0, 1.0)
-                c_v = np.clip(float(cur_pos[1]) / max(1.0, float(scr_h - 1)), 0.0, 1.0)
-                c_xm = margin_x + c_u * (1.0 - 2.0 * margin_x)
-                c_ym = margin_y + c_v * (1.0 - 2.0 * margin_y)
-                c_ax = (1.0 - c_xm) if mirror_x else c_xm
-                c_ay = (1.0 - c_ym) if mirror_y else c_ym
-                cx_px = int(np.clip(c_ax * (w - 1), 4, w - 4))
-                cy_px = int(np.clip(c_ay * (h - 1), 4, h - 4))
-                cv2.drawMarker(canvas, (cx_px, cy_px), (255, 80, 255), cv2.MARKER_CROSS, 14, 2, cv2.LINE_AA)
-                cv2.circle(canvas, (cx_px, cy_px), 4, (255, 80, 255), 1, cv2.LINE_AA)
+        if not render_in_viewport:
+            cv2.circle(canvas, (tx_px, ty_px), r_px, target_color, target_thick, cv2.LINE_AA)
+            cv2.circle(canvas, (tx_px, ty_px), 3, target_color, -1, cv2.LINE_AA)
+            cv2.line(canvas, (tx_px - 8, ty_px), (tx_px + 8, ty_px), target_color, 1, cv2.LINE_AA)
+            cv2.line(canvas, (tx_px, ty_px - 8), (tx_px, ty_px + 8), target_color, 1, cv2.LINE_AA)
 
-        task_label = (
-            f"TASK: {task_overlay.get('task_name')} [{task_overlay.get('trial_progress')}] "
-            f"({task_overlay.get('remaining_s', 0.0):.1f}s)"
-        )
+            # Draw dwell progress arc if in diagnostic dwell
+            dwell_prog = float(task_overlay.get("dwell_progress", 0.0))
+            if dwell_prog > 0.0:
+                angle = int(round(360.0 * min(1.0, dwell_prog)))
+                cv2.ellipse(
+                    canvas,
+                    (tx_px, ty_px),
+                    (r_px + 4, r_px + 4),
+                    -90,
+                    0,
+                    angle,
+                    (0, 255, 0),
+                    3,
+                    cv2.LINE_AA,
+                )
+
+            # Draw mapped cursor position marker on preview canvas for closed-loop visual control
+            if has_action and action_event is not None:
+                cur_pos = getattr(action_event, "cursor_pos", None)
+                if cur_pos is not None and cur_pos != (0, 0):
+                    c_u = np.clip(float(cur_pos[0]) / max(1.0, float(scr_w - 1)), 0.0, 1.0)
+                    c_v = np.clip(float(cur_pos[1]) / max(1.0, float(scr_h - 1)), 0.0, 1.0)
+                    if precision_enabled and scale_x > 0.0 and scale_y > 0.0:
+                        c_u = np.clip((c_u / scale_x) + offset_x, 0.0, 1.0)
+                        c_v = np.clip((c_v / scale_y) + offset_y, 0.0, 1.0)
+                    c_xm = margin_x + c_u * (1.0 - 2.0 * margin_x)
+                    c_ym = margin_y + c_v * (1.0 - 2.0 * margin_y)
+                    c_ax = (1.0 - c_xm) if mirror_x else c_xm
+                    c_ay = (1.0 - c_ym) if mirror_y else c_ym
+                    cx_px = int(np.clip(c_ax * (w - 1), 4, w - 4))
+                    cy_px = int(np.clip(c_ay * (h - 1), 4, h - 4))
+                    cur_color = (0, 255, 0) if is_on_tgt else (255, 80, 255)
+                    cv2.drawMarker(canvas, (cx_px, cy_px), cur_color, cv2.MARKER_CROSS, 14, 2, cv2.LINE_AA)
+                    cv2.circle(canvas, (cx_px, cy_px), 4, cur_color, 1, cv2.LINE_AA)
+
+        tname = task_overlay.get("task_name", "")
+        rem_s = float(task_overlay.get("remaining_s", 0.0))
+        prog = task_overlay.get("trial_progress", "")
+        if "HOVER" in tname:
+            hov_s = float(task_overlay.get("hover_accum_s", 0.0))
+            task_label = f"TASK: {tname} [{prog}] ({rem_s:.1f}s) | Hold: {hov_s:.1f}/3.0s"
+        elif "DWELL" in tname:
+            dw_p = float(task_overlay.get("dwell_progress", 0.0))
+            task_label = f"TASK: {tname} [{prog}] ({rem_s:.1f}s) | Dwell: {dw_p*100:.0f}%"
+        else:
+            task_label = f"TASK: {tname} [{prog}] ({rem_s:.1f}s)"
+
         cv2.putText(
             canvas,
             task_label,
-            (w - 310, h - 20),
+            (w - 340, h - 20),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.44,
-            (0, 215, 255),
+            0.42,
+            target_color,
             1,
             cv2.LINE_AA,
         )

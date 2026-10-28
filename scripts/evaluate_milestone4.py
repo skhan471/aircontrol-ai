@@ -26,8 +26,14 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import sys
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
+
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parents[1])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
 
 from aircontrol.core.config import AppConfig
 from aircontrol.core.logger import configure_logging, get_logger
@@ -53,6 +59,7 @@ M4_PRESETS: List[str] = [
     "m4_full",
     "m4_precision",
     "m4_pinch_lock",
+    "m4_calibrated",
 ]
 
 FROZEN_M3_EXPECTED_SHA256: Dict[str, str] = {
@@ -628,6 +635,12 @@ def evaluate_human_task_jsonl_session(session_path: Path) -> Dict[str, Any]:
     target_miss_count = 0
     target_timeout_count = 0
 
+    multi_first_success_count = 0
+    multi_eventual_success_count = 0
+    multi_attempts_list: List[float] = []
+    multi_entries_list: List[float] = []
+    has_multi_attempt_data = False
+
     trials_by_key: Dict[str, Dict[str, Any]] = {}
 
     for te in trial_ends:
@@ -646,6 +659,16 @@ def evaluate_human_task_jsonl_session(session_path: Path) -> Dict[str, Any]:
         sel_gesture = str(te.get("selection_gesture", "") or "")
 
         trial_key = f"{session_tag}:{t_id}"
+        raw_attempts = te.get("attempts_count")
+        attempts_cnt = int(raw_attempts) if raw_attempts is not None else 1
+        first_outcome = te.get("first_attempt_outcome")
+        eventual_succ = bool(te.get("eventual_success", outcome == "SUCCESS"))
+        target_entries = int(te.get("target_entries_count", 0) or 0)
+        target_exits = int(te.get("target_exits_count", 0) or 0)
+        first_err_px = te.get("first_attempt_error_px")
+        time_to_entry = te.get("time_to_first_entry_s")
+        time_in_target = te.get("total_time_in_target_s")
+
         trial_record: Dict[str, Any] = {
             "session_tag": session_tag,
             "trial_id": t_id,
@@ -659,6 +682,14 @@ def evaluate_human_task_jsonl_session(session_path: Path) -> Dict[str, Any]:
             "missed_clicks_count": missed_cnt,
             "false_clicks_count": false_cnt,
             "selection_gesture": sel_gesture,
+            "attempts_count": attempts_cnt,
+            "first_attempt_outcome": first_outcome,
+            "eventual_success": eventual_succ,
+            "target_entries_count": target_entries,
+            "target_exits_count": target_exits,
+            "first_attempt_error_px": first_err_px,
+            "time_to_first_entry_s": time_to_entry,
+            "total_time_in_target_s": time_in_target,
         }
 
         if t_name in ("TARGET_ACQUISITION", "PINCH_ON_TARGET"):
@@ -667,6 +698,16 @@ def evaluate_human_task_jsonl_session(session_path: Path) -> Dict[str, Any]:
             target_missed_clicks.append(float(missed_cnt))
             target_overshoot_px.append(overshoot_val)
             target_overshoot_flags.append(100.0 if overshoot_val > (width_px * 0.5) else 0.0)
+
+            if first_outcome is not None or "attempts_count" in te:
+                has_multi_attempt_data = True
+                if first_outcome == "SUCCESS":
+                    multi_first_success_count += 1
+                if eventual_succ:
+                    multi_eventual_success_count += 1
+                multi_attempts_list.append(float(attempts_cnt))
+                multi_entries_list.append(float(target_entries))
+
             if is_succ:
                 target_acq_times_ms.append(acq_ms)
                 target_success_count += 1
@@ -776,8 +817,512 @@ def evaluate_human_task_jsonl_session(session_path: Path) -> Dict[str, Any]:
         "target_timeout_count": int(target_timeout_count),
         "target_pinch_selections": int(target_pinch_selections),
         "target_dwell_selections": int(target_dwell_selections),
+        "multi_attempt_metrics": {
+            "has_data": has_multi_attempt_data,
+            "first_attempt_success_count": multi_first_success_count,
+            "first_attempt_hit_rate_pct": (
+                round((multi_first_success_count / max(1, len(target_completion_scores))) * 100.0, 2)
+                if has_multi_attempt_data else None
+            ),
+            "eventual_success_count": multi_eventual_success_count,
+            "eventual_completion_rate_pct": (
+                round((multi_eventual_success_count / max(1, len(target_completion_scores))) * 100.0, 2)
+                if has_multi_attempt_data else None
+            ),
+            "attempts_per_trial": bootstrap_trial_ci(multi_attempts_list) if multi_attempts_list else None,
+            "entries_per_trial": bootstrap_trial_ci(multi_entries_list) if multi_entries_list else None,
+        },
         "trials_by_key": trials_by_key,
     }
+
+
+def evaluate_diagnostic_jsonl_session(session_path: Path) -> Dict[str, Any]:
+    """Parse and evaluate a controlled diagnostic session JSONL (DIAGNOSTIC_CENTRAL / HOVER / DWELL / PINCH).
+
+    Extracts trial outcomes, cursor-to-target distance, target entries, dwell duration,
+    pinch gesture events, dispatched clicks, and tracking interruptions from actual
+    `type == 'task_event'` (`event_subtype == 'trial_end'`) and `type == 'frame'` records.
+    """
+    if not session_path.exists() or not session_path.is_file():
+        return {
+            "session_file": session_path.name,
+            "session_path": str(session_path),
+            "valid": False,
+            "status": "FILE_NOT_FOUND",
+            "error": f"Diagnostic session file not found: {session_path}",
+            "total_lines": 0,
+            "parsed_records_count": 0,
+            "malformed_lines_count": 0,
+            "trials": [],
+            "outcome_counts": {"SUCCESS": 0, "COMPLETED": 0, "MISS": 0, "TIMEOUT": 0, "INCOMPLETE": 0},
+        }
+
+    total_lines = 0
+    parsed_records: List[Dict[str, Any]] = []
+    malformed_lines_count = 0
+
+    try:
+        with session_path.open("r", encoding="utf-8") as fh:
+            for line_idx, raw_line in enumerate(fh, 1):
+                total_lines += 1
+                stripped = raw_line.strip()
+                if not stripped:
+                    continue
+                try:
+                    obj = json.loads(stripped)
+                    if isinstance(obj, dict):
+                        parsed_records.append(obj)
+                    else:
+                        malformed_lines_count += 1
+                        logger.warning("%s line %d: JSON record is not an object", session_path.name, line_idx)
+                except Exception as exc:
+                    malformed_lines_count += 1
+                    logger.warning("%s line %d: Malformed JSON (%s)", session_path.name, line_idx, exc)
+    except Exception as exc:
+        return {
+            "session_file": session_path.name,
+            "session_path": str(session_path),
+            "valid": False,
+            "status": "READ_ERROR",
+            "error": str(exc),
+            "total_lines": total_lines,
+            "parsed_records_count": 0,
+            "malformed_lines_count": malformed_lines_count,
+            "trials": [],
+            "outcome_counts": {"SUCCESS": 0, "COMPLETED": 0, "MISS": 0, "TIMEOUT": 0, "INCOMPLETE": 0},
+        }
+
+    if not parsed_records:
+        return {
+            "session_file": session_path.name,
+            "session_path": str(session_path),
+            "valid": False,
+            "status": "EMPTY_OR_CORRUPT",
+            "error": f"No valid JSON object records parsed in {session_path.name}",
+            "total_lines": total_lines,
+            "parsed_records_count": 0,
+            "malformed_lines_count": malformed_lines_count,
+            "trials": [],
+            "outcome_counts": {"SUCCESS": 0, "COMPLETED": 0, "MISS": 0, "TIMEOUT": 0, "INCOMPLETE": 0},
+        }
+
+    header: Dict[str, Any] = {}
+    camera_meta: Dict[str, Any] = {}
+    state_transitions: List[Dict[str, Any]] = []
+    trial_order: List[str] = []
+    trials_map: Dict[str, Dict[str, Any]] = {}
+    active_trial_id: Optional[str] = None
+
+    for rec in parsed_records:
+        rtype = rec.get("type")
+        if rtype == "session_header" and not header:
+            header = rec
+        elif rtype == "camera_metadata":
+            camera_meta = rec
+        elif rtype == "state_transition":
+            state_transitions.append(rec)
+        elif rtype == "task_event":
+            subtype = rec.get("event_subtype")
+            tid = rec.get("trial_id")
+            if subtype == "trial_start" and tid:
+                active_trial_id = str(tid)
+                if active_trial_id not in trials_map:
+                    trial_order.append(active_trial_id)
+                    trials_map[active_trial_id] = {
+                        "trial_id": active_trial_id,
+                        "task_name": rec.get("task_name", "UNKNOWN"),
+                        "trial_index": rec.get("trial_index", len(trial_order)),
+                        "target_pos": rec.get("target_pos", [960, 540]),
+                        "target_width_px": rec.get("target_width_px", 160.0),
+                        "intended_action": rec.get("intended_action"),
+                        "start_timestamp_s": rec.get("timestamp_s"),
+                        "trial_start_event": rec,
+                        "trial_end_event": None,
+                        "task_events": [],
+                        "frames": [],
+                    }
+            elif subtype == "trial_end" and tid:
+                tid_str = str(tid)
+                if tid_str not in trials_map:
+                    trial_order.append(tid_str)
+                    trials_map[tid_str] = {
+                        "trial_id": tid_str,
+                        "task_name": rec.get("task_name", "UNKNOWN"),
+                        "trial_index": rec.get("trial_index", len(trial_order)),
+                        "target_pos": rec.get("target_pos", [960, 540]),
+                        "target_width_px": rec.get("target_width_px", 160.0),
+                        "intended_action": rec.get("intended_action"),
+                        "start_timestamp_s": None,
+                        "trial_start_event": None,
+                        "trial_end_event": rec,
+                        "task_events": [],
+                        "frames": [],
+                    }
+                else:
+                    trials_map[tid_str]["trial_end_event"] = rec
+                if active_trial_id == tid_str:
+                    active_trial_id = None
+            else:
+                target_tid = str(tid) if tid else active_trial_id
+                if target_tid and target_tid in trials_map:
+                    trials_map[target_tid]["task_events"].append(rec)
+        elif rtype == "frame":
+            tinfo = rec.get("task_info")
+            frame_tid: Optional[str] = None
+            if isinstance(tinfo, dict) and tinfo.get("trial_id"):
+                frame_tid = str(tinfo["trial_id"])
+            elif active_trial_id is not None:
+                frame_tid = active_trial_id
+
+            if frame_tid:
+                if frame_tid not in trials_map:
+                    trial_order.append(frame_tid)
+                    trials_map[frame_tid] = {
+                        "trial_id": frame_tid,
+                        "task_name": tinfo.get("task_name", "UNKNOWN") if isinstance(tinfo, dict) else "UNKNOWN",
+                        "trial_index": tinfo.get("trial_index", len(trial_order)) if isinstance(tinfo, dict) else len(trial_order),
+                        "target_pos": tinfo.get("target_pos", [960, 540]) if isinstance(tinfo, dict) else [960, 540],
+                        "target_width_px": tinfo.get("target_width_px", 160.0) if isinstance(tinfo, dict) else 160.0,
+                        "intended_action": tinfo.get("intended_action") if isinstance(tinfo, dict) else None,
+                        "start_timestamp_s": rec.get("timestamp_s"),
+                        "trial_start_event": None,
+                        "trial_end_event": None,
+                        "task_events": [],
+                        "frames": [],
+                    }
+                trials_map[frame_tid]["frames"].append(rec)
+
+    outcome_counts: Dict[str, int] = {
+        "SUCCESS": 0,
+        "COMPLETED": 0,
+        "MISS": 0,
+        "TIMEOUT": 0,
+        "INCOMPLETE": 0,
+    }
+    trial_summaries: List[Dict[str, Any]] = []
+    completed_trial_ends_count = 0
+
+    for tid in trial_order:
+        tb = trials_map[tid]
+        te = tb["trial_end_event"]
+        t_frames: List[Dict[str, Any]] = tb["frames"]
+        t_events: List[Dict[str, Any]] = tb["task_events"]
+
+        if te is not None:
+            completed_trial_ends_count += 1
+            raw_outcome = str(te.get("outcome", "INCOMPLETE")).upper()
+        else:
+            raw_outcome = "INCOMPLETE"
+
+        if raw_outcome in outcome_counts:
+            outcome_counts[raw_outcome] += 1
+        else:
+            outcome_counts[raw_outcome] = outcome_counts.get(raw_outcome, 0) + 1
+
+        target_pos = tb.get("target_pos") or [960, 540]
+        target_w = float(tb.get("target_width_px") or 160.0)
+        radius_px = target_w / 2.0
+        tx, ty = float(target_pos[0]), float(target_pos[1])
+
+        dists_px: List[float] = []
+        raw_dists_px: List[float] = []
+        on_target_frame_count = 0
+        dwell_progress_vals: List[float] = []
+        diag_dwell_accum_vals: List[float] = []
+        pinch_dists: List[float] = []
+        pinch_event_counts: Dict[str, int] = {"PINCH_DOWN": 0, "PINCH_HOLD": 0, "PINCH_UP": 0}
+        pinch_click_frames = 0
+        clicks_dispatched: List[Dict[str, Any]] = []
+        clicks_inside_target = 0
+        suspended_frames = 0
+        frame_tracking_losses = 0
+        prev_tracked: Optional[bool] = None
+
+        for fr in t_frames:
+            has_trk = bool(fr.get("has_tracking"))
+            if prev_tracked is True and not has_trk:
+                frame_tracking_losses += 1
+            prev_tracked = has_trk
+
+            if fr.get("control_state") == "SUSPENDED":
+                suspended_frames += 1
+
+            tinfo = fr.get("task_info") if isinstance(fr.get("task_info"), dict) else {}
+            d_val = tinfo.get("dist_to_target_px")
+            if d_val is not None and has_trk:
+                dists_px.append(float(d_val))
+            elif has_trk and isinstance(fr.get("cursor_screen"), list) and len(fr["cursor_screen"]) >= 2:
+                cx_f, cy_f = float(fr["cursor_screen"][0]), float(fr["cursor_screen"][1])
+                dists_px.append(math.hypot(cx_f - tx, cy_f - ty))
+
+            if has_trk and isinstance(fr.get("raw_screen"), list) and len(fr["raw_screen"]) >= 2:
+                rx_f, ry_f = float(fr["raw_screen"][0]), float(fr["raw_screen"][1])
+                if (rx_f, ry_f) != (0.0, 0.0):
+                    raw_dists_px.append(math.hypot(rx_f - tx, ry_f - ty))
+
+            is_on_t = bool(tinfo.get("is_on_target", False))
+            if is_on_t:
+                on_target_frame_count += 1
+
+            if tinfo.get("diagnostic_dwell_accum_s") is not None:
+                diag_dwell_accum_vals.append(float(tinfo["diagnostic_dwell_accum_s"]))
+
+            dp = fr.get("dwell_progress")
+            if dp is not None:
+                dwell_progress_vals.append(float(dp))
+
+            pinch = fr.get("pinch") if isinstance(fr.get("pinch"), dict) else {}
+            if has_trk and pinch.get("distance") is not None:
+                pinch_dists.append(float(pinch["distance"]))
+            pev = str(pinch.get("event", "NONE"))
+            if pev in pinch_event_counts:
+                pinch_event_counts[pev] += 1
+
+            gest = str(fr.get("gesture", "NONE"))
+            if gest == "PINCH_CLICK":
+                pinch_click_frames += 1
+            if gest in ("PINCH_CLICK", "DWELL_CLICK", "DOUBLE_PINCH_CLICK") and bool(fr.get("action_dispatched")):
+                c_pos = fr.get("cursor_screen")
+                c_dist = float(d_val) if d_val is not None else (
+                    math.hypot(float(c_pos[0]) - tx, float(c_pos[1]) - ty)
+                    if isinstance(c_pos, list) and len(c_pos) >= 2 else None
+                )
+                in_tgt = is_on_t or (c_dist is not None and c_dist <= radius_px)
+                if in_tgt:
+                    clicks_inside_target += 1
+                clicks_dispatched.append({
+                    "timestamp_s": fr.get("timestamp_s"),
+                    "gesture": gest,
+                    "cursor_screen": c_pos,
+                    "raw_screen": fr.get("raw_screen"),
+                    "dist_to_target_px": round(c_dist, 2) if c_dist is not None else None,
+                    "inside_target": in_tgt,
+                })
+
+        # Dwell duration resolution: explicit field if available, else None (explicitly marked unavailable)
+        dwell_duration_s: Optional[float] = None
+        if te is not None and te.get("diagnostic_dwell_accum_s") is not None:
+            dwell_duration_s = float(te["diagnostic_dwell_accum_s"])
+        elif diag_dwell_accum_vals:
+            dwell_duration_s = max(diag_dwell_accum_vals)
+
+        target_entries_count: Optional[int] = (
+            int(te["target_entries_count"])
+            if (te is not None and te.get("target_entries_count") is not None)
+            else sum(1 for e in t_events if e.get("event_subtype") == "target_entry")
+            if (te is not None or t_frames)
+            else None
+        )
+        total_time_in_target_s: Optional[float] = (
+            float(te["total_time_in_target_s"])
+            if (te is not None and te.get("total_time_in_target_s") is not None)
+            else None
+        )
+        frames_total = int(te["frames_total"]) if (te is not None and te.get("frames_total") is not None) else len(t_frames)
+        frames_tracked = int(te["frames_tracked"]) if (te is not None and te.get("frames_tracked") is not None) else sum(1 for fr in t_frames if fr.get("has_tracking"))
+        tracking_loss_episodes = (
+            int(te["tracking_loss_episodes"])
+            if (te is not None and te.get("tracking_loss_episodes") is not None)
+            else frame_tracking_losses
+        )
+
+        trial_summaries.append({
+            "trial_id": tid,
+            "task_name": tb["task_name"],
+            "outcome": raw_outcome,
+            "start_timestamp_s": tb["start_timestamp_s"],
+            "end_timestamp_s": te.get("timestamp_s") if te else None,
+            "acquisition_time_s": round(float(te["acquisition_time_s"]), 4) if (te and te.get("acquisition_time_s") is not None) else None,
+            "target_pos": list(target_pos),
+            "target_width_px": target_w,
+            "target_radius_px": radius_px,
+            "min_dist_to_target_px": round(min(dists_px), 2) if dists_px else None,
+            "max_dist_to_target_px": round(max(dists_px), 2) if dists_px else None,
+            "last_dist_to_target_px": round(dists_px[-1], 2) if dists_px else None,
+            "min_raw_dist_to_target_px": round(min(raw_dists_px), 2) if raw_dists_px else None,
+            "target_entries_count": target_entries_count,
+            "on_target_frames": on_target_frame_count,
+            "total_time_in_target_s": round(total_time_in_target_s, 4) if total_time_in_target_s is not None else None,
+            "dwell_duration_s": round(dwell_duration_s, 4) if dwell_duration_s is not None else None,
+            "max_frame_dwell_progress": round(max(dwell_progress_vals), 4) if dwell_progress_vals else None,
+            "min_pinch_distance": round(min(pinch_dists), 4) if pinch_dists else None,
+            "pinch_events": pinch_event_counts,
+            "pinch_clicks_detected": pinch_click_frames,
+            "clicks_dispatched_count": len(clicks_dispatched),
+            "clicks_inside_target_count": clicks_inside_target,
+            "dispatched_clicks": clicks_dispatched,
+            "selection_pos": te.get("selection_pos") if te else None,
+            "selection_error_px": round(float(te["selection_error_px"]), 2) if (te and te.get("selection_error_px") is not None) else None,
+            "selection_gesture": te.get("selection_gesture") if te else None,
+            "false_clicks_count": int(te["false_clicks_count"]) if (te and te.get("false_clicks_count") is not None) else None,
+            "missed_clicks_count": int(te["missed_clicks_count"]) if (te and te.get("missed_clicks_count") is not None) else None,
+            "frames_total": frames_total,
+            "frames_tracked": frames_tracked,
+            "tracking_loss_episodes": tracking_loss_episodes,
+            "suspended_frames_count": suspended_frames,
+        })
+
+    has_valid_trials = len(trial_summaries) > 0 and completed_trial_ends_count > 0
+    mapping_cfg = (header.get("config") or {}).get("mapping") or {}
+
+    return {
+        "session_file": session_path.name,
+        "session_path": str(session_path),
+        "session_id": header.get("session_id"),
+        "preset": header.get("preset", "unknown"),
+        "task_mode": header.get("task_mode", "DIAGNOSTIC_CENTRAL"),
+        "source": header.get("source", "unknown"),
+        "valid": has_valid_trials,
+        "status": "EVALUATED" if has_valid_trials else "NO_VALID_TRIAL_RECORDS",
+        "total_lines": total_lines,
+        "parsed_records_count": len(parsed_records),
+        "malformed_lines_count": malformed_lines_count,
+        "camera_resolution": camera_meta.get("camera_resolution") or header.get("camera_resolution"),
+        "actual_fps": camera_meta.get("actual_fps") or header.get("actual_fps"),
+        "calibration_file": mapping_cfg.get("calibration_file"),
+        "calibration_valid": mapping_cfg.get("calibration_valid"),
+        "state_transitions_count": len(state_transitions),
+        "trials_count": len(trial_summaries),
+        "completed_trial_ends_count": completed_trial_ends_count,
+        "outcome_counts": outcome_counts,
+        "trials": trial_summaries,
+    }
+
+
+def format_diagnostic_mode_report(session_results: Sequence[Dict[str, Any]]) -> str:
+    """Format a clear per-session and per-trial Markdown table for --diagnostic-mode."""
+    lines: List[str] = [
+        "# AirControl AI — Controlled Diagnostic Evaluation (`--diagnostic-mode`)",
+        "",
+        "## 1. Session Summary & Outcome Counts",
+        "",
+        "| Session File | Records (Malformed) | Preset | Task Mode | Trials (`trial_end`) | SUCCESS | COMPLETED (Legacy) | MISS | TIMEOUT | INCOMPLETE | Status |",
+        "| :--- | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |",
+    ]
+    for sr in session_results:
+        oc = sr.get("outcome_counts", {})
+        lines.append(
+            f"| `{sr.get('session_file')}` | {sr.get('parsed_records_count', 0)} ({sr.get('malformed_lines_count', 0)}) | "
+            f"`{sr.get('preset', 'N/A')}` | `{sr.get('task_mode', 'N/A')}` | "
+            f"{sr.get('trials_count', 0)} ({sr.get('completed_trial_ends_count', 0)}) | "
+            f"**{oc.get('SUCCESS', 0)}** | {oc.get('COMPLETED', 0)} | "
+            f"**{oc.get('MISS', 0)}** | **{oc.get('TIMEOUT', 0)}** | {oc.get('INCOMPLETE', 0)} | "
+            f"`{sr.get('status', 'UNKNOWN')}` |"
+        )
+
+    lines.extend([
+        "",
+        "## 2. Per-Trial Telemetry Breakdown (HOVER, DWELL, PINCH)",
+        "",
+        "| Session File | Trial ID | Task Name | Outcome | Duration (s) | Min Dist (px) | Target Entries | Time in Target (s) | Dwell Duration / Progress | Pinch Events (D/H/U) | Clicks Dispatched (In Target) | Selection Pos (Err px) | Tracked / Total (Losses) |",
+        "| :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :---: | :---: | :--- | :---: |",
+    ])
+
+    for sr in session_results:
+        sfile = sr.get("session_file", "N/A")
+        trials = sr.get("trials", [])
+        if not trials:
+            lines.append(
+                f"| `{sfile}` | *NONE* | *NONE* | `NO_TRIALS` | UNAVAILABLE | UNAVAILABLE | UNAVAILABLE | UNAVAILABLE | UNAVAILABLE | UNAVAILABLE | UNAVAILABLE | UNAVAILABLE | UNAVAILABLE |"
+            )
+            continue
+        for tr in trials:
+            dur_str = f"{tr['acquisition_time_s']:.3f}s" if tr.get("acquisition_time_s") is not None else "UNAVAILABLE"
+            min_d_str = f"{tr['min_dist_to_target_px']:.2f} px" if tr.get("min_dist_to_target_px") is not None else "UNAVAILABLE"
+            entries_str = str(tr["target_entries_count"]) if tr.get("target_entries_count") is not None else "UNAVAILABLE"
+            time_in_str = f"{tr['total_time_in_target_s']:.2f}s" if tr.get("total_time_in_target_s") is not None else "UNAVAILABLE"
+
+            if tr.get("dwell_duration_s") is not None:
+                dwell_str = f"{tr['dwell_duration_s']:.2f}s"
+            elif tr.get("max_frame_dwell_progress") is not None:
+                dwell_str = f"UNAVAILABLE (frame_max={tr['max_frame_dwell_progress']:.2f})"
+            else:
+                dwell_str = "UNAVAILABLE"
+
+            pe = tr.get("pinch_events") or {}
+            pinch_str = f"{pe.get('PINCH_DOWN', 0)}/{pe.get('PINCH_HOLD', 0)}/{pe.get('PINCH_UP', 0)}"
+            if tr.get("min_pinch_distance") is not None:
+                pinch_str += f" (d_min={tr['min_pinch_distance']:.3f})"
+
+            clicks_str = f"{tr.get('clicks_dispatched_count', 0)} ({tr.get('clicks_inside_target_count', 0)})"
+            if tr.get("selection_pos") is not None:
+                err_part = f" ({tr['selection_error_px']:.2f} px)" if tr.get("selection_error_px") is not None else ""
+                sel_str = f"`{tr['selection_pos']}`{err_part}"
+            elif tr.get("dispatched_clicks"):
+                first_c = tr["dispatched_clicks"][0]
+                sel_str = f"false@{first_c.get('cursor_screen')} ({first_c.get('dist_to_target_px')} px)"
+            else:
+                sel_str = "None"
+
+            trk_str = f"{tr.get('frames_tracked', 0)}/{tr.get('frames_total', 0)} ({tr.get('tracking_loss_episodes', 0)})"
+            lines.append(
+                f"| `{sfile}` | `{tr.get('trial_id')}` | `{tr.get('task_name')}` | **{tr.get('outcome')}** | "
+                f"{dur_str} | {min_d_str} | {entries_str} | {time_in_str} | {dwell_str} | "
+                f"{pinch_str} | {clicks_str} | {sel_str} | {trk_str} |"
+            )
+
+    return "\n".join(lines)
+
+
+def run_diagnostic_mode_evaluation(
+    logs_dir: Path = Path("logs"),
+    session_files: Optional[Sequence[Path]] = None,
+) -> Tuple[int, Dict[str, Any]]:
+    """Discover and evaluate diagnostic JSONL recordings, printing per-trial results.
+
+    Returns:
+        (exit_code, results_payload) where exit_code is 0 iff at least one diagnostic
+        recording was evaluated and all evaluated recordings contained valid trial records.
+    """
+    if session_files:
+        candidates = [Path(p) for p in session_files]
+    elif logs_dir.is_dir():
+        run2_candidates = sorted(logs_dir.glob("session_diagnostic_central_run2*.jsonl"))
+        candidates = run2_candidates if run2_candidates else sorted(logs_dir.glob("session_diagnostic*.jsonl"))
+    else:
+        candidates = []
+
+    if not candidates:
+        logger.error("No diagnostic session recordings found in %s", logs_dir)
+        return 1, {
+            "mode": "diagnostic",
+            "valid": False,
+            "error": f"No diagnostic session recordings found in {logs_dir}",
+            "sessions": [],
+        }
+
+    session_results: List[Dict[str, Any]] = []
+    all_valid = True
+    for sp in candidates:
+        res = evaluate_diagnostic_jsonl_session(sp)
+        session_results.append(res)
+        if not res.get("valid", False):
+            all_valid = False
+            logger.error(
+                "Diagnostic session %s failed validation: status=%s error=%s",
+                sp.name,
+                res.get("status"),
+                res.get("error", "No valid trial_end records found"),
+            )
+
+    report_md = format_diagnostic_mode_report(session_results)
+    print("\n" + report_md + "\n")
+
+    payload = {
+        "mode": "diagnostic",
+        "valid": all_valid and len(session_results) > 0,
+        "sessions_evaluated": len(session_results),
+        "sessions": session_results,
+    }
+    if logs_dir.is_dir():
+        out_json = logs_dir / "diagnostic_evaluation_results.json"
+        try:
+            out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        except Exception as exc:
+            logger.warning("Could not write diagnostic results JSON: %s", exc)
+
+    return (0 if (all_valid and len(session_results) > 0) else 1), payload
+
 
 
 def compute_paired_preset_comparisons(
@@ -860,12 +1405,16 @@ def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
     and evaluate all recorded sessions with paired uncertainty estimates when present."""
     found_by_preset: Dict[str, List[str]] = {p: [] for p in M4_PRESETS}
     evaluated_by_preset: Dict[str, List[Dict[str, Any]]] = {p: [] for p in M4_PRESETS}
+    multi_attempt_sessions: List[Dict[str, Any]] = []
+    diagnostic_sessions: List[Dict[str, Any]] = []
     excluded_sessions: List[Dict[str, Any]] = []
 
     if logs_dir.is_dir():
         # Prefer designated session_physical_*.jsonl files if present, else check session_*.jsonl
         phys_candidates = sorted(logs_dir.glob("session_physical_*.jsonl"))
-        all_candidates = phys_candidates if len(phys_candidates) >= 8 else sorted(logs_dir.glob("session_*.jsonl"))
+        diag_candidates = sorted(logs_dir.glob("session_diagnostic_*.jsonl"))
+        base_candidates = phys_candidates if len(phys_candidates) >= 8 else sorted(logs_dir.glob("session_*.jsonl"))
+        all_candidates = list(base_candidates) + [p for p in diag_candidates if p not in base_candidates]
 
         for sp in all_candidates:
             try:
@@ -877,6 +1426,12 @@ def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
             preset = header.get("preset", "")
             if preset not in found_by_preset:
                 continue
+
+            task_mode_val = str(header.get("task_mode", "")).upper()
+            if task_mode_val.startswith("DIAGNOSTIC") or sp.name.startswith("session_diagnostic"):
+                diagnostic_sessions.append(evaluate_diagnostic_jsonl_session(sp))
+                continue
+
             trial_ends = [
                 e for e in events
                 if e.get("type") == "task_event" and e.get("event_subtype") == "trial_end"
@@ -893,6 +1448,9 @@ def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
                     "expected_trials": ">= 35 (complete suite)",
                     "reason": f"INCOMPLETE_OR_INVALID_TRIALS: {'; '.join(seq_errors[:2])}" if seq_errors else "INTERRUPTED_PROTOCOL",
                 })
+                # If session has multi-attempt data, evaluate for Section 3.5 tracking
+                if any(e.get("event_subtype") in ("selection_attempt_miss", "attempt") or e.get("eventual_success") is not None for e in events):
+                    multi_attempt_sessions.append(evaluate_human_task_jsonl_session(sp))
 
     all_complete = all(len(found_by_preset[p]) >= 2 for p in M4_PRESETS)
     commands: Dict[str, Dict[str, str]] = {}
@@ -928,6 +1486,8 @@ def inspect_physical_human_task_sessions(logs_dir: Path) -> Dict[str, Any]:
         "recorded_sessions_by_preset": found_by_preset,
         "evaluated_sessions_by_preset": session_summaries_by_preset,
         "excluded_sessions": excluded_sessions,
+        "multi_attempt_sessions": multi_attempt_sessions,
+        "diagnostic_sessions": diagnostic_sessions,
         "paired_comparisons_all_sessions": paired_all,
         "paired_comparisons_held_out_session_B": paired_held_out_B,
         "execution_commands_powershell": commands,
@@ -959,6 +1519,7 @@ def generate_comparison_plot(
         "m4_full": "m4_full\n(Intent+Dwell)",
         "m4_precision": "m4_prec\n(Precision)",
         "m4_pinch_lock": "m4_lock\n(PinchLock)",
+        "m4_calibrated": "m4_calib\n(Calibrated)",
     }
     color_palette = ["#4c72b0", "#55a868", "#dd8452", "#c44e52", "#8172b3", "#4b0082", "#17becf", "#bcbd22"]
     labels = [label_map.get(p, p.replace("_", "\n")) for p in presets]
@@ -1202,6 +1763,73 @@ def format_markdown_comparison_table(
             dov_str = f"{dov.get('mean', 0.0):+.1f} [{dov.get('ci_lower', 0.0):+.1f}, {dov.get('ci_upper', 0.0):+.1f}] px" if dov.get('mean') is not None else "N/A"
             lines.append(f"| `{cmp_name}` | {dj_str} | {dfa_str} | {dm_str} | {dov_str} |")
 
+        # 3.5 Multi-Attempt Target Acquisition & Selection Recovery (Opt-in Protocol)
+        lines.extend([
+            "",
+            "### 3.5 Multi-Attempt Target Acquisition & Selection Recovery (Opt-in Protocol)",
+            "",
+            "| Session File | Preset | Tag | 1st-Attempt Hit Rate % | Eventual Success % (10s window) | Attempts / Target (95% CI) | Target Entries / Target | Protocol Status |",
+            "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        ])
+        multi_sessions_found = 0
+        all_multi_candidates: List[Dict[str, Any]] = []
+        for p in M4_PRESETS:
+            all_multi_candidates.extend(eval_sessions.get(p, []))
+        for ms in physical_human.get("multi_attempt_sessions", []):
+            if not any(x.get("session_file") == ms.get("session_file") for x in all_multi_candidates):
+                all_multi_candidates.append(ms)
+
+        for s in all_multi_candidates:
+            m_info = s.get("multi_attempt_metrics", {})
+            if m_info.get("has_data"):
+                multi_sessions_found += 1
+                att = m_info.get("attempts_per_trial") or {}
+                ent = m_info.get("entries_per_trial") or {}
+                att_str = f"{att.get('mean', 1.0):.2f} [{att.get('ci_lower', 1.0):.2f}, {att.get('ci_upper', 1.0):.2f}]" if att.get("mean") is not None else "1.00"
+                ent_str = f"{ent.get('mean', 1.0):.2f}" if ent.get("mean") is not None else "1.00"
+                p_name = s.get("preset", "unknown")
+                lines.append(
+                    f"| `{s['session_file']}` | `{p_name}` | `{s.get('session_tag', 'N/A')}` | "
+                    f"{m_info.get('first_attempt_hit_rate_pct', 0.0):.1f}% | "
+                    f"{m_info.get('eventual_completion_rate_pct', 0.0):.1f}% | "
+                    f"{att_str} | {ent_str} | MULTI_ATTEMPT_ACTIVE |"
+                )
+        if multi_sessions_found == 0:
+            lines.append("| *None* | *None* | *None* | *Pending* | *Pending* | *Pending* | *Pending* | OPT_IN_PENDING (Run with `--multi-attempt`) |")
+
+        # 3.6 Controlled Diagnostic Target Experiments (Single Central Target)
+        lines.extend([
+            "",
+            "### 3.6 Controlled Diagnostic Target Experiments (Single Central Target)",
+            "",
+            "| Session File | Task Mode | Preset | Outcome | Min Distance | Selection Error | Dwell Duration | Protocol Status |",
+            "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        ])
+        diag_sessions_found = 0
+        for ds in physical_human.get("diagnostic_sessions", []):
+            diag_sessions_found += 1
+            p_name = ds.get("preset", "unknown")
+            s_file = ds.get("session_file", "N/A")
+            trials = ds.get("trials", [])
+            if trials:
+                for tr in trials:
+                    t_name = tr.get("task_name", ds.get("task_mode", "DIAGNOSTIC"))
+                    outcome_str = tr.get("outcome", "UNKNOWN")
+                    min_d_str = f"{tr['min_dist_to_target_px']:.2f} px" if tr.get("min_dist_to_target_px") is not None else "UNAVAILABLE"
+                    sel_err_str = f"{tr['selection_error_px']:.2f} px" if tr.get("selection_error_px") is not None else "None"
+                    dwell_str = f"{tr['dwell_duration_s']:.2f}s" if tr.get("dwell_duration_s") is not None else "UNAVAILABLE"
+                    status_str = "DIAGNOSTIC_PASSED" if outcome_str == "SUCCESS" else f"DIAGNOSTIC_{outcome_str}"
+                    lines.append(
+                        f"| `{s_file}` | `{t_name}` (`{tr.get('trial_id')}`) | `{p_name}` | **{outcome_str}** | {min_d_str} | {sel_err_str} | {dwell_str} | {status_str} |"
+                    )
+            else:
+                t_mode = ds.get("task_mode", "DIAGNOSTIC")
+                lines.append(
+                    f"| `{s_file}` | `{t_mode}` | `{p_name}` | NO_TRIALS | UNAVAILABLE | UNAVAILABLE | UNAVAILABLE | NO_VALID_TRIAL_RECORDS |"
+                )
+        if diag_sessions_found == 0:
+            lines.append("| *None* | *DIAGNOSTIC_CENTRAL* | `m4_calibrated` | *Pending* | *Pending* | *Pending* | *Pending* | AWAITING_OPERATOR_RUN |")
+
         lines.extend([
             "",
             "> [!NOTE]",
@@ -1274,14 +1902,33 @@ def run_evaluation(
     return payload
 
 
-def main() -> int:
+def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="AirControl AI Milestone 4 Evaluation Harness")
     parser.add_argument("--logs-dir", type=Path, default=Path("logs"))
     parser.add_argument("--figures-dir", type=Path, default=Path("docs/figures"))
     parser.add_argument("--seed", type=int, default=42)
-    args = parser.parse_args()
+    parser.add_argument(
+        "--diagnostic-mode",
+        action="store_true",
+        help="Evaluate controlled diagnostic recordings (HOVER, DWELL, PINCH) and print per-trial telemetry table.",
+    )
+    parser.add_argument(
+        "--sessions",
+        nargs="*",
+        type=Path,
+        default=None,
+        help="Optional explicit diagnostic JSONL session paths to evaluate with --diagnostic-mode.",
+    )
+    args = parser.parse_args(argv)
 
     configure_logging()
+    if args.diagnostic_mode:
+        exit_code, _ = run_diagnostic_mode_evaluation(
+            logs_dir=args.logs_dir,
+            session_files=args.sessions,
+        )
+        return exit_code
+
     payload = run_evaluation(logs_dir=args.logs_dir, figures_dir=args.figures_dir, seed=args.seed)
     md_text = (args.logs_dir / "milestone4_comparison_table.md").read_text(encoding="utf-8")
     print("\n" + md_text)

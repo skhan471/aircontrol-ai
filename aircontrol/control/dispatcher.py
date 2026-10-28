@@ -87,6 +87,7 @@ class ActionDispatcher:
         self._pinch_locked_pos: Optional[Tuple[int, int]] = None
         self._pinch_locked_time_ns: int = 0
         self._pinch_lock_active: bool = False
+        self._pinch_down_active: bool = False
 
         # Subscribe to coordinator safety transitions to reset filter, intent, and dwell state on suspension or disarm
         self.coordinator.register_state_callback(self._on_safety_transition)
@@ -97,6 +98,7 @@ class ActionDispatcher:
             self._latched_cursor_pos = None
             self._pinch_locked_pos = None
             self._pinch_lock_active = False
+            self._pinch_down_active = False
             self._pos_history.clear()
             self.mapper.reset()
             if self.filter is not None:
@@ -111,6 +113,7 @@ class ActionDispatcher:
         self._latched_cursor_pos = None
         self._pinch_locked_pos = None
         self._pinch_lock_active = False
+        self._pinch_down_active = False
         self._pos_history.clear()
         self.mapper.reset()
         self.pinch_detector.reset()
@@ -339,13 +342,19 @@ class ActionDispatcher:
 
                         # Handle discrete clicks and drags only if safety epoch remains valid
                         # Centralized click arbitration: pinch onset always preempts dwell click
+                        # Explicit prevention of repeated click dispatch during a single continuous pinch
                         if self.coordinator.is_epoch_valid(epoch):
                             if pinch_event == PinchEvent.PINCH_DOWN:
-                                self.backend.mouse_down(MouseButton.LEFT)
+                                if not self._pinch_down_active:
+                                    self.backend.mouse_down(MouseButton.LEFT)
+                                    self._pinch_down_active = True
                             elif pinch_event == PinchEvent.PINCH_UP:
-                                self.backend.mouse_up(MouseButton.LEFT)
+                                if self._pinch_down_active:
+                                    self.backend.mouse_up(MouseButton.LEFT)
+                                    self._pinch_down_active = False
                             elif dwell_event == DwellEvent.DWELL_CLICK:
-                                self.backend.click(MouseButton.LEFT)
+                                if not self._pinch_down_active and not self.pinch_detector.is_pressed:
+                                    self.backend.click(MouseButton.LEFT)
                             dispatched = self.coordinator.is_epoch_valid(epoch)
                 finally:
                     if not self.coordinator.finalize_dispatch(epoch):
@@ -353,6 +362,7 @@ class ActionDispatcher:
                         current_state = self.coordinator.state
         else:
             # Tracking lost
+            self._pinch_down_active = False
             self.coordinator.update_tracking(has_hand=False, timestamp_s=t_sec)
             current_state = self.coordinator.state
 

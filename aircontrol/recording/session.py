@@ -103,8 +103,22 @@ class SessionRecorder:
             self.holdout_role = None
 
         if file_path is not None:
-            self.session_file_path = Path(file_path)
-            self.session_file_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path = Path(file_path)
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            if target_path.exists():
+                stem = target_path.stem
+                suffix = target_path.suffix
+                counter = 1
+                while True:
+                    candidate = target_path.parent / f"{stem}_{counter:02d}{suffix}"
+                    if not candidate.exists():
+                        target_path = candidate
+                        break
+                    counter += 1
+                logger.warning(
+                    f"Session output path {file_path} already exists. Preserving existing physical session and redirecting to unique path: {target_path}"
+                )
+            self.session_file_path = target_path
         else:
             self.session_file_path = generate_unique_session_path(self.logs_dir)
         self.records: List[Dict[str, Any]] = []
