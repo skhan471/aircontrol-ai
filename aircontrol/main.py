@@ -59,6 +59,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug logging")
     parser.add_argument("--multi-attempt", action="store_true", help="Enable multi-attempt acquisition mode in task protocol")
     parser.add_argument("--calibration-file", type=str, default=None, help="Path to 9-point reachability calibration JSON")
+    parser.add_argument(
+        "--target-stage",
+        choices=["STAGE_A", "STAGE_B", "STAGE_C"],
+        default=None,
+        help="Optional staged full-screen validation stage for TARGET_ACQUISITION (STAGE_A=80px radius, STAGE_B=48px radius, STAGE_C=32px/16px radii)",
+    )
     return parser.parse_args()
 
 
@@ -118,6 +124,7 @@ def main() -> int:
         output_path=Path(args.output) if args.output else None,
         multi_attempt=args.multi_attempt,
         calibration_file=Path(args.calibration_file) if args.calibration_file else None,
+        validation_stage=args.target_stage,
     )
     if args.task_mode:
         window.showMaximized()

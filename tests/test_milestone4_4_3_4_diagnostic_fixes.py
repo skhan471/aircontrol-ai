@@ -287,6 +287,17 @@ class TestDiagnosticArtifactsPreservation:
         assert hashlib.sha256(p2.read_bytes()).hexdigest() == "fc84d87c0d01675279d2bab45c053690d663a0e4b4bfaa5afd7e46a1bcfff120"
         assert hashlib.sha256(p2_01.read_bytes()).hexdigest() == "e3d0a5f828c0cbbe0bab4407ec6b9b22c993e9ba213a8f60ec76212cc13f5732"
 
+    def test_diagnostic_run3_and_backup_sha256(self):
+        p3 = Path("logs/session_diagnostic_central_run3.jsonl")
+        p3_bak = Path("logs/backups/m4_central_diagnostic_verified/session_diagnostic_central_run3.jsonl")
+        manifest = Path("configs/central_diagnostic_baseline_manifest.json")
+        assert p3.is_file()
+        assert p3_bak.is_file()
+        assert manifest.is_file()
+        expected_sha = "698945d187163ea4b7ac3d68c2ae74eea70ad2971314c1dd01b393ed809cbc31"
+        assert hashlib.sha256(p3.read_bytes()).hexdigest() == expected_sha
+        assert hashlib.sha256(p3_bak.read_bytes()).hexdigest() == expected_sha
+
 
 class TestDiagnosticModeEvaluator:
     """Validate --diagnostic-mode evaluator against actual JSONL schema and physical recordings."""
@@ -419,4 +430,206 @@ class TestDiagnosticModeEvaluator:
         )
         # Center of 640x480 canvas (320, 240) must remain black (no offset decoy circle drawn on camera image)
         assert np.all(out[240, 320] == 0)
+
+    def test_evaluate_diagnostic_run3_verified_success(self):
+        from scripts.evaluate_milestone4 import evaluate_diagnostic_jsonl_session
+
+        r3 = evaluate_diagnostic_jsonl_session(Path("logs/session_diagnostic_central_run3.jsonl"))
+        assert r3["valid"] is True
+        assert r3["parsed_records_count"] == 509
+        assert r3["malformed_lines_count"] == 0
+        assert r3["outcome_counts"]["SUCCESS"] == 3
+        assert r3["outcome_counts"]["MISS"] == 0
+        assert r3["outcome_counts"]["TIMEOUT"] == 0
+        assert r3["outcome_counts"]["INCOMPLETE"] == 0
+
+        trials_r3 = {t["trial_id"]: t for t in r3["trials"]}
+        assert trials_r3["DIAG_HOVER_01"]["outcome"] == "SUCCESS"
+        assert trials_r3["DIAG_HOVER_01"]["total_time_in_target_s"] == pytest.approx(3.03, abs=0.02)
+        assert trials_r3["DIAG_HOVER_01"]["tracking_loss_episodes"] == 0
+
+        assert trials_r3["DIAG_DWELL_01"]["outcome"] == "SUCCESS"
+        assert trials_r3["DIAG_DWELL_01"]["dwell_duration_s"] == pytest.approx(1.01, abs=0.02)
+        assert trials_r3["DIAG_DWELL_01"]["tracking_loss_episodes"] == 0
+
+        assert trials_r3["DIAG_PINCH_01"]["outcome"] == "SUCCESS"
+        assert trials_r3["DIAG_PINCH_01"]["clicks_dispatched_count"] == 1
+        assert trials_r3["DIAG_PINCH_01"]["clicks_inside_target_count"] == 1
+        assert trials_r3["DIAG_PINCH_01"]["selection_pos"] == [984, 533]
+        assert trials_r3["DIAG_PINCH_01"]["selection_error_px"] == pytest.approx(25.00, abs=0.05)
+        assert trials_r3["DIAG_PINCH_01"]["tracking_loss_episodes"] == 0
+
+        sm = r3["stage_metrics"]
+        assert sm["trials_count"] == 3
+        assert sm["successful_selections"] == 3
+        assert sm["success_rate_pct"] == 100.0
+        assert sm["miss_count"] == 0
+        assert sm["timeout_count"] == 0
+        assert sm["target_entry_rate_pct"] == 100.0
+        assert sm["tracking_loss_episodes"] == 0
+        assert sm["unreachable_targets"] == []
+
+
+class TestFullScreenCoordinateAlignmentAndStagedValidation:
+    """Verify full-screen coordinate alignment (center, 4 corners, 4 edges), DPI scaling,
+    window resizing/maximized behavior, and staged TARGET_ACQUISITION validation.
+    """
+
+    def test_fullscreen_overlay_alignment_across_center_corners_and_edges(self):
+        from PySide6.QtWidgets import QApplication, QMainWindow
+        from PySide6.QtCore import QPoint
+        from aircontrol.ui.viewport import TaskTargetOverlayLayer, resolve_widget_local_target
+
+        app = QApplication.instance() or QApplication([])
+        win = QMainWindow()
+        # Position window across primary screen client area
+        screen = win.screen() or app.primaryScreen()
+        avail = screen.availableGeometry()
+        win.setGeometry(avail)
+        overlay = TaskTargetOverlayLayer(win)
+        overlay.setGeometry(win.rect())
+
+        dpr = max(1.0, float(overlay.devicePixelRatioF()))
+
+        # 9 representative positions: Center, 4 Corners, 4 Edges
+        grid_positions = [
+            (960, 540),   # Center
+            (240, 200),   # Top-Left
+            (960, 200),   # Top-Center
+            (1680, 200),  # Top-Right
+            (1680, 540),  # Middle-Right (over MetricsDashboard area!)
+            (1680, 880),  # Bottom-Right (over MetricsDashboard area!)
+            (960, 880),   # Bottom-Center
+            (240, 880),   # Bottom-Left
+            (240, 540),   # Middle-Left
+        ]
+
+        for tx, ty in grid_positions:
+            cx, cy, rad_logical, inside = resolve_widget_local_target(
+                overlay,
+                target_pos_phys=(tx, ty),
+                target_width_phys=160.0,
+            )
+            assert inside is True, f"Target {(tx, ty)} should lie inside full-screen TaskTargetOverlayLayer"
+            # Round-trip physical coordinate check: map widget-local (cx, cy) back to global physical pixels
+            global_pt = overlay.mapToGlobal(QPoint(cx, cy))
+            phys_x = global_pt.x() * dpr
+            phys_y = global_pt.y() * dpr
+            # Quantization to integer logical pixels is at most 0.5 logical px (<= 1.0 physical px at 150% DPI)
+            assert abs(phys_x - tx) <= 1.5, f"X mismatch at {(tx, ty)}: got {phys_x}"
+            assert abs(phys_y - ty) <= 1.5, f"Y mismatch at {(tx, ty)}: got {phys_y}"
+            assert rad_logical >= 6
+
+        # Verify resize updates TaskTargetOverlayLayer geometry cleanly
+        win.resize(1000, 700)
+        overlay.setGeometry(win.rect())
+        assert overlay.width() == 1000
+        assert overlay.height() == 700
+
+    def test_staged_target_acquisition_generation_and_strict_dispatch(self):
+        # Stage A: 9 large targets (160 px width / 80 px radius)
+        runner_a = InteractionTaskRunner(
+            task_mode="TARGET_ACQUISITION",
+            screen_size=(1920, 1080),
+            validation_stage="STAGE_A",
+        )
+        assert len(runner_a.trials) == 9
+        assert all(t.target_width_px == 160.0 for t in runner_a.trials)
+        positions_a = [t.target_pos for t in runner_a.trials]
+        assert (960, 540) in positions_a
+        assert (240, 200) in positions_a
+        assert (1680, 880) in positions_a
+
+        # Stage B: 9 medium targets (96 px width / 48 px radius)
+        runner_b = InteractionTaskRunner(
+            task_mode="TARGET_ACQUISITION",
+            screen_size=(1920, 1080),
+            validation_stage="STAGE_B",
+        )
+        assert len(runner_b.trials) == 9
+        assert all(t.target_width_px == 96.0 for t in runner_b.trials)
+
+        # Stage C: 18 small targets (64 px and 32 px widths / 32 px and 16 px radii)
+        runner_c = InteractionTaskRunner(
+            task_mode="TARGET_ACQUISITION",
+            screen_size=(1920, 1080),
+            validation_stage="STAGE_C",
+        )
+        assert len(runner_c.trials) == 18
+        assert [t.target_width_px for t in runner_c.trials[:9]] == [64.0] * 9
+        assert [t.target_width_px for t in runner_c.trials[9:]] == [32.0] * 9
+
+        # Default (None): standard 24-trial Fitts' Law specification remains unchanged
+        runner_default = InteractionTaskRunner(
+            task_mode="TARGET_ACQUISITION",
+            screen_size=(1920, 1080),
+            validation_stage=None,
+        )
+        assert len(runner_default.trials) == 24
+
+        # Verify TARGET_ACQUISITION requires action_dispatched=True for PINCH_CLICK
+        first_target = runner_a.trials[0].target_pos
+        # Undispatched PINCH_CLICK inside target must NOT complete the trial
+        runner_a.step(
+            timestamp_s=100.5,
+            cursor_pos=first_target,
+            has_hand=True,
+            gesture_name="PINCH_CLICK",
+            action_dispatched=False,
+        )
+        assert runner_a._current_idx == 0  # Still on trial 0
+        assert runner_a.trials[0].outcome is None
+
+        # Dispatched PINCH_CLICK inside target completes trial 0 as SUCCESS
+        runner_a.step(
+            timestamp_s=100.6,
+            cursor_pos=first_target,
+            has_hand=True,
+            gesture_name="PINCH_CLICK",
+            action_dispatched=True,
+        )
+        assert runner_a._current_idx == 1
+        assert runner_a.trials[0].outcome == "SUCCESS"
+
+
+class TestReadinessAndSafetyControls:
+    """Verify trial timer readiness guard and safety controls (emergency stop, disarm, tracking loss, release_all)."""
+
+    def test_safety_controls_and_tracking_loss_suspension(self):
+        from aircontrol.control.backend import MouseButton
+        from aircontrol.control.coordinator import ControlCoordinator
+        from aircontrol.control.mock import MockActionBackend
+        from aircontrol.core.types import ControlState
+
+        backend = MockActionBackend()
+        coord = ControlCoordinator(backend=backend, grace_period_s=0.150)
+        assert coord.state == ControlState.DISABLED
+
+        # Arm control
+        coord.arm_control()
+        assert coord.state == ControlState.ACTIVE_CONTROL
+
+        # Simulate tracking loss exceeding grace_period_s -> SUSPENDED and releases mouse buttons
+        backend.mouse_down(MouseButton.LEFT)
+        assert backend.is_button_down(MouseButton.LEFT) is True
+        coord.update_tracking(has_hand=False, timestamp_s=10.0)
+        coord.update_tracking(has_hand=False, timestamp_s=10.20)
+        assert coord.state == ControlState.SUSPENDED
+        assert backend.is_button_down(MouseButton.LEFT) is False
+
+        # Disarm -> DISABLED and releases mouse buttons
+        coord.arm_control()
+        backend.mouse_down(MouseButton.LEFT)
+        coord.disarm_control()
+        assert coord.state == ControlState.DISABLED
+        assert backend.is_button_down(MouseButton.LEFT) is False
+
+        # Emergency stop -> EMERGENCY_STOP and releases mouse buttons
+        coord.arm_control()
+        backend.mouse_down(MouseButton.LEFT)
+        coord.emergency_stop(trigger="test_hotkey", reason="test_latched")
+        assert coord.state == ControlState.EMERGENCY_STOP
+        assert backend.is_button_down(MouseButton.LEFT) is False
+
+
 

@@ -109,11 +109,15 @@ class InteractionTaskRunner:
         event_sink: Optional[Callable[[Dict[str, Any]], None]] = None,
         target_acquisition_trials: int = 24,
         multi_attempt_enabled: bool = False,
+        validation_stage: Optional[str] = None,
     ) -> None:
         mode_upper = task_mode.strip().upper()
         if mode_upper not in TASK_MODES:
             raise ValueError(f"Unsupported task_mode '{task_mode}'. Valid modes: {TASK_MODES}")
-        if mode_upper in ("TARGET_ACQUISITION", "ALL") and target_acquisition_trials < 20:
+        stage_upper = validation_stage.strip().upper() if validation_stage else None
+        if stage_upper is not None and stage_upper not in ("STAGE_A", "STAGE_B", "STAGE_C"):
+            raise ValueError(f"Unsupported validation_stage '{validation_stage}'. Valid stages: STAGE_A, STAGE_B, STAGE_C")
+        if mode_upper in ("TARGET_ACQUISITION", "ALL") and stage_upper is None and target_acquisition_trials < 20:
             raise ValueError(f"TARGET_ACQUISITION requires >= 20 trials, got {target_acquisition_trials}")
 
         self.task_mode = mode_upper
@@ -122,6 +126,7 @@ class InteractionTaskRunner:
         self.event_sink = event_sink
         self.target_acquisition_trials = target_acquisition_trials
         self.multi_attempt_enabled = bool(multi_attempt_enabled)
+        self.validation_stage = stage_upper
         self._diagnostic_dwell_accum_s: float = 0.0
 
         self.trials: List[TaskTrialSpec] = self._build_trials()
@@ -256,64 +261,115 @@ class InteractionTaskRunner:
                     )
                 )
             elif mode == "TARGET_ACQUISITION":
-                # At least 20 Fitts' Law trials cycling across 3 widths and controlled distances
-                combos: List[Tuple[float, float]] = [
-                    (w_val, d_val)
-                    for w_val in DEFAULT_TARGET_WIDTHS_PX
-                    for d_val in DEFAULT_TARGET_DISTANCES_PX
-                ]
-                trial_specs_raw: List[Tuple[float, float]] = []
-                while len(trial_specs_raw) < self.target_acquisition_trials:
-                    perm = rng.permutation(len(combos))
-                    for p_i in perm:
-                        trial_specs_raw.append(combos[int(p_i)])
-                        if len(trial_specs_raw) >= self.target_acquisition_trials:
-                            break
+                if self.validation_stage is not None:
+                    # Staged full-screen physical validation across 9 representative regions
+                    # (Center, 4 Corners, 4 Edges) with safe margins away from UI bars
+                    x_left = max(160, int(round(w_scr * 0.125)))
+                    x_right = min(w_scr - 160, int(round(w_scr * 0.875)))
+                    y_top = max(200, int(round(h_scr * 0.185)))
+                    y_bot = min(h_scr - 200, int(round(h_scr * 0.815)))
+                    grid_positions: List[Tuple[int, int]] = [
+                        (cx, cy),          # 1. Center
+                        (x_left, y_top),   # 2. Top-Left
+                        (cx, y_top),       # 3. Top-Center
+                        (x_right, y_top),  # 4. Top-Right
+                        (x_right, cy),     # 5. Middle-Right
+                        (x_right, y_bot),  # 6. Bottom-Right
+                        (cx, y_bot),       # 7. Bottom-Center
+                        (x_left, y_bot),   # 8. Bottom-Left
+                        (x_left, cy),      # 9. Middle-Left
+                    ]
+                    if self.validation_stage == "STAGE_A":
+                        stage_widths: List[float] = [160.0]  # 80 px radius
+                    elif self.validation_stage == "STAGE_B":
+                        stage_widths = [96.0]                # 48 px radius
+                    else:
+                        stage_widths = [64.0, 32.0]          # 32 px and 16 px radii
 
-                prev_x, prev_y = cx, cy
-                for idx, (width, nominal_d) in enumerate(trial_specs_raw):
-                    # Choose a deterministic angle that keeps target well inside screen bounds
-                    placed = False
-                    tx, ty = cx, cy
-                    base_angle = float(rng.uniform(0.0, 2.0 * math.pi))
-                    for step in range(16):
-                        ang = base_angle + step * (2.0 * math.pi / 16.0)
-                        cand_x = int(round(prev_x + math.cos(ang) * nominal_d))
-                        cand_y = int(round(prev_y + math.sin(ang) * nominal_d))
-                        margin = int(width) + 80
-                        if margin <= cand_x <= (w_scr - margin) and margin <= cand_y <= (h_scr - margin):
-                            tx, ty = cand_x, cand_y
-                            placed = True
-                            break
-                    if not placed:
-                        # Fallback radial placement from screen center
-                        ang = base_angle
-                        r_lim = min(nominal_d, min(w_scr, h_scr) * 0.35)
-                        tx = int(round(cx + math.cos(ang) * r_lim))
-                        ty = int(round(cy + math.sin(ang) * r_lim))
+                    prev_x, prev_y = cx, cy
+                    t_counter = 0
+                    for w_val in stage_widths:
+                        for tx, ty in grid_positions:
+                            t_counter += 1
+                            actual_d = math.hypot(tx - prev_x, ty - prev_y)
+                            f_id = compute_shannon_fitts_id(actual_d, w_val) if actual_d >= 1.0 else 0.0
+                            trials.append(
+                                TaskTrialSpec(
+                                    task_name="TARGET_ACQUISITION",
+                                    trial_id=f"TARGET_ACQ_{self.validation_stage}_{t_counter:02d}",
+                                    trial_index=t_counter,
+                                    intended_action="ACQUIRE_AND_SELECT_TARGET",
+                                    default_human_intent_label="MOVING",
+                                    start_pos=(prev_x, prev_y),
+                                    target_pos=(tx, ty),
+                                    target_width_px=float(w_val),
+                                    movement_distance_px=round(actual_d, 2),
+                                    fitts_id=round(f_id, 4),
+                                    duration_limit_s=10.0,
+                                    requires_click=True,
+                                    random_seed=self.random_seed,
+                                )
+                            )
+                            prev_x, prev_y = tx, ty
+                else:
+                    # At least 20 Fitts' Law trials cycling across 3 widths and controlled distances
+                    combos: List[Tuple[float, float]] = [
+                        (w_val, d_val)
+                        for w_val in DEFAULT_TARGET_WIDTHS_PX
+                        for d_val in DEFAULT_TARGET_DISTANCES_PX
+                    ]
+                    trial_specs_raw: List[Tuple[float, float]] = []
+                    while len(trial_specs_raw) < self.target_acquisition_trials:
+                        perm = rng.permutation(len(combos))
+                        for p_i in perm:
+                            trial_specs_raw.append(combos[int(p_i)])
+                            if len(trial_specs_raw) >= self.target_acquisition_trials:
+                                break
 
-                    actual_d = math.hypot(tx - prev_x, ty - prev_y)
-                    if actual_d < 1.0:
-                        actual_d = nominal_d
-                    f_id = compute_shannon_fitts_id(actual_d, width)
-                    trials.append(
-                        TaskTrialSpec(
-                            task_name="TARGET_ACQUISITION",
-                            trial_id=f"TARGET_ACQ_{idx + 1:02d}",
-                            trial_index=idx + 1,
-                            intended_action="ACQUIRE_AND_SELECT_TARGET",
-                            default_human_intent_label="MOVING",
-                            start_pos=(prev_x, prev_y),
-                            target_pos=(tx, ty),
-                            target_width_px=float(width),
-                            movement_distance_px=round(actual_d, 2),
-                            fitts_id=round(f_id, 4),
-                            duration_limit_s=10.0,
-                            requires_click=True,
-                            random_seed=self.random_seed,
+                    prev_x, prev_y = cx, cy
+                    for idx, (width, nominal_d) in enumerate(trial_specs_raw):
+                        # Choose a deterministic angle that keeps target well inside screen bounds
+                        placed = False
+                        tx, ty = cx, cy
+                        base_angle = float(rng.uniform(0.0, 2.0 * math.pi))
+                        for step in range(16):
+                            ang = base_angle + step * (2.0 * math.pi / 16.0)
+                            cand_x = int(round(prev_x + math.cos(ang) * nominal_d))
+                            cand_y = int(round(prev_y + math.sin(ang) * nominal_d))
+                            margin = int(width) + 80
+                            if margin <= cand_x <= (w_scr - margin) and margin <= cand_y <= (h_scr - margin):
+                                tx, ty = cand_x, cand_y
+                                placed = True
+                                break
+                        if not placed:
+                            # Fallback radial placement from screen center
+                            ang = base_angle
+                            r_lim = min(nominal_d, min(w_scr, h_scr) * 0.35)
+                            tx = int(round(cx + math.cos(ang) * r_lim))
+                            ty = int(round(cy + math.sin(ang) * r_lim))
+
+                        actual_d = math.hypot(tx - prev_x, ty - prev_y)
+                        if actual_d < 1.0:
+                            actual_d = nominal_d
+                        f_id = compute_shannon_fitts_id(actual_d, width)
+                        trials.append(
+                            TaskTrialSpec(
+                                task_name="TARGET_ACQUISITION",
+                                trial_id=f"TARGET_ACQ_{idx + 1:02d}",
+                                trial_index=idx + 1,
+                                intended_action="ACQUIRE_AND_SELECT_TARGET",
+                                default_human_intent_label="MOVING",
+                                start_pos=(prev_x, prev_y),
+                                target_pos=(tx, ty),
+                                target_width_px=float(width),
+                                movement_distance_px=round(actual_d, 2),
+                                fitts_id=round(f_id, 4),
+                                duration_limit_s=10.0,
+                                requires_click=True,
+                                random_seed=self.random_seed,
+                            )
                         )
-                    )
-                    prev_x, prev_y = tx, ty
+                        prev_x, prev_y = tx, ty
             elif mode == "DIAGNOSTIC_HOVER":
                 # Single large central target, testing 3.0s stationary holding (no click required)
                 trials.append(
@@ -670,7 +726,7 @@ class InteractionTaskRunner:
                 self._trial_armed = True
 
         click_occurred = (
-            (action_dispatched or (trial.task_name == "DIAGNOSTIC_PINCH" and is_pinch_transition))
+            action_dispatched
             and gesture_name in ("PINCH_CLICK", "DWELL_CLICK")
             and self._trial_armed
             and trial.outcome is None

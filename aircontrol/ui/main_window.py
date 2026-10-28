@@ -51,7 +51,7 @@ from aircontrol.gestures.scroll import ScrollDetector
 from aircontrol.intent.classifier import RuleBasedIntentClassifier
 from aircontrol.recording.session import SessionRecorder
 from aircontrol.ui.dashboard import MetricsDashboard
-from aircontrol.ui.viewport import VideoViewport
+from aircontrol.ui.viewport import TaskTargetOverlayLayer, VideoViewport
 from aircontrol.vision.camera import VideoCaptureThread, list_available_cameras
 from aircontrol.vision.detector import HandLandmarkDetector
 from aircontrol.vision.overlay import draw_landmarks_on_image, draw_telemetry_hud
@@ -139,7 +139,10 @@ class PipelineWorker(QThread):
                             PinchEvent.PINCH_HOLD,
                             PinchEvent.PINCH_UP,
                         )
-                        if self.task_runner._started or self.coordinator.state == ControlState.ACTIVE_CONTROL:
+                        if self.task_runner._started or (
+                            self.coordinator.state == ControlState.ACTIVE_CONTROL
+                            and landmark_packet.has_hand
+                        ):
                             task_info, task_overlay = self.task_runner.step(
                                 timestamp_s=action_event.timestamp_ns / 1e9,
                                 cursor_pos=action_event.cursor_pos,
@@ -150,8 +153,13 @@ class PipelineWorker(QThread):
                             )
                         elif self.task_runner.current_trial is not None:
                             tr0 = self.task_runner.current_trial
+                            wait_hint = (
+                                "PRESENT HAND TO START"
+                                if self.coordinator.state == ControlState.ACTIVE_CONTROL
+                                else "ARM CONTROL TO START"
+                            )
                             task_overlay = {
-                                "task_name": f"{tr0.task_name} (ARM CONTROL TO START)",
+                                "task_name": f"{tr0.task_name} ({wait_hint})",
                                 "trial_id": tr0.trial_id,
                                 "trial_progress": f"1/{len(self.task_runner.trials)}",
                                 "target_pos": tr0.target_pos,
@@ -172,6 +180,7 @@ class PipelineWorker(QThread):
                             task_overlay["calibration_offset_y"] = mapper.calibration_offset_y
                             task_overlay["precision_gain_enabled"] = mapper.precision_gain_enabled
                             task_overlay["render_in_viewport"] = True
+                            task_overlay["rendered_by_window_layer"] = True
                         self.latest_task_overlay = task_overlay
                     t_loop_end_ns = time.perf_counter_ns()
                     loop_ms = (t_loop_end_ns - t_loop_start_ns) / 1_000_000.0
@@ -274,6 +283,7 @@ class MainWindow(QMainWindow):
         output_path: Optional[Path] = None,
         multi_attempt: bool = False,
         calibration_file: Optional[Path] = None,
+        validation_stage: Optional[str] = None,
     ) -> None:
         super().__init__()
         self.config = config or AppConfig()
@@ -283,6 +293,7 @@ class MainWindow(QMainWindow):
         self.output_path = output_path
         self.multi_attempt = bool(multi_attempt)
         self.calibration_file = calibration_file
+        self.validation_stage = validation_stage
         self.setWindowTitle(f"AirControl AI — Touchless Air-Mouse (Milestone 4: {self.config.preset})")
         self.resize(1100, 740)
         self.setMinimumSize(800, 560)
@@ -416,6 +427,7 @@ class MainWindow(QMainWindow):
                 random_seed=self.task_seed,
                 event_sink=self.recorder.record_task_event,
                 multi_attempt_enabled=self.multi_attempt,
+                validation_stage=self.validation_stage,
             )
 
         self.capture_thread = VideoCaptureThread(
@@ -576,6 +588,18 @@ class MainWindow(QMainWindow):
         self.setStatusBar(self.statusBar)
         self.statusBar.showMessage("AirControl AI Initialized - Safe Mode (Control Disabled)")
 
+        # Full-window mouse-transparent task target layer covering both viewport and dashboard panes
+        self.task_overlay_layer = TaskTargetOverlayLayer(self)
+        self.task_overlay_layer.setGeometry(self.rect())
+        self.task_overlay_layer.raise_()
+
+    def resizeEvent(self, event) -> None:
+        """Keep full-window task target overlay aligned with MainWindow geometry."""
+        super().resizeEvent(event)
+        if hasattr(self, "task_overlay_layer") and self.task_overlay_layer is not None:
+            self.task_overlay_layer.setGeometry(self.rect())
+            self.task_overlay_layer.raise_()
+
     def _populate_cameras(self) -> None:
         """Scan system cameras and populate dropdown with explicit synthetic option."""
         self.cam_combo.blockSignals(True)
@@ -697,11 +721,16 @@ class MainWindow(QMainWindow):
                     ),
                 )
 
-        # 1. Update video viewport
+        # 1. Update video viewport and full-window task target overlay layer
+        latest_overlay = getattr(self.worker, "latest_task_overlay", None)
         self.viewport.update_frame(
             annotated_image,
-            task_overlay=getattr(self.worker, "latest_task_overlay", None),
+            task_overlay=latest_overlay,
         )
+        if hasattr(self, "task_overlay_layer") and self.task_overlay_layer is not None:
+            self.task_overlay_layer.setGeometry(self.rect())
+            self.task_overlay_layer.raise_()
+            self.task_overlay_layer.set_task_overlay(latest_overlay)
 
         # 2. Update dashboard cards
         self.dashboard.update_metrics(

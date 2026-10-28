@@ -912,6 +912,7 @@ def evaluate_diagnostic_jsonl_session(session_path: Path) -> Dict[str, Any]:
     trial_order: List[str] = []
     trials_map: Dict[str, Dict[str, Any]] = {}
     active_trial_id: Optional[str] = None
+    all_frame_timestamps: List[float] = []
 
     for rec in parsed_records:
         rtype = rec.get("type")
@@ -967,6 +968,16 @@ def evaluate_diagnostic_jsonl_session(session_path: Path) -> Dict[str, Any]:
                 if target_tid and target_tid in trials_map:
                     trials_map[target_tid]["task_events"].append(rec)
         elif rtype == "frame":
+            ts_val = rec.get("timestamp_s")
+            if ts_val is None and isinstance(rec.get("timestamps"), dict):
+                ns_val = rec["timestamps"].get("dispatch_end_ns") or rec["timestamps"].get("capture_end_ns")
+                if ns_val is not None:
+                    ts_val = float(ns_val) * 1e-9
+            if ts_val is not None:
+                try:
+                    all_frame_timestamps.append(float(ts_val))
+                except (TypeError, ValueError):
+                    pass
             tinfo = rec.get("task_info")
             frame_tid: Optional[str] = None
             if isinstance(tinfo, dict) and tinfo.get("trial_id"):
@@ -1165,6 +1176,59 @@ def evaluate_diagnostic_jsonl_session(session_path: Path) -> Dict[str, Any]:
     has_valid_trials = len(trial_summaries) > 0 and completed_trial_ends_count > 0
     mapping_cfg = (header.get("config") or {}).get("mapping") or {}
 
+    effective_fps: Optional[float] = None
+    if len(all_frame_timestamps) >= 2:
+        t_span = all_frame_timestamps[-1] - all_frame_timestamps[0]
+        if t_span > 1e-6:
+            effective_fps = round((len(all_frame_timestamps) - 1) / t_span, 2)
+
+    n_trials = len(trial_summaries)
+    succ_count = int(outcome_counts.get("SUCCESS", 0)) + int(outcome_counts.get("COMPLETED", 0))
+    miss_count = int(outcome_counts.get("MISS", 0))
+    timeout_count = int(outcome_counts.get("TIMEOUT", 0))
+    entered_count = sum(
+        1 for tr in trial_summaries
+        if (tr.get("target_entries_count") or 0) > 0 or (tr.get("on_target_frames") or 0) > 0
+    )
+    min_dists = [
+        float(tr["min_dist_to_target_px"])
+        for tr in trial_summaries
+        if tr.get("min_dist_to_target_px") is not None
+    ]
+    acq_times = [
+        float(tr["acquisition_time_s"])
+        for tr in trial_summaries
+        if tr.get("outcome") in ("SUCCESS", "COMPLETED") and tr.get("acquisition_time_s") is not None
+    ]
+    click_errors = [
+        float(tr["selection_error_px"])
+        for tr in trial_summaries
+        if tr.get("selection_error_px") is not None
+    ]
+    total_loss_episodes = sum(int(tr.get("tracking_loss_episodes") or 0) for tr in trial_summaries)
+    unreachable_targets = [
+        {"trial_id": tr["trial_id"], "target_pos": tr["target_pos"]}
+        for tr in trial_summaries
+        if (tr.get("target_entries_count") or 0) == 0 and (tr.get("on_target_frames") or 0) == 0
+    ]
+
+    stage_metrics = {
+        "trials_count": n_trials,
+        "successful_selections": succ_count,
+        "success_rate_pct": round(100.0 * succ_count / n_trials, 2) if n_trials > 0 else 0.0,
+        "miss_count": miss_count,
+        "timeout_count": timeout_count,
+        "target_entry_rate_pct": round(100.0 * entered_count / n_trials, 2) if n_trials > 0 else 0.0,
+        "min_cursor_to_target_dist_px": round(min(min_dists), 2) if min_dists else None,
+        "mean_min_cursor_to_target_dist_px": round(sum(min_dists) / len(min_dists), 2) if min_dists else None,
+        "mean_acquisition_time_s": round(sum(acq_times) / len(acq_times), 4) if acq_times else None,
+        "mean_click_error_px": round(sum(click_errors) / len(click_errors), 2) if click_errors else None,
+        "max_click_error_px": round(max(click_errors), 2) if click_errors else None,
+        "tracking_loss_episodes": total_loss_episodes,
+        "effective_processing_fps": effective_fps,
+        "unreachable_targets": unreachable_targets,
+    }
+
     return {
         "session_file": session_path.name,
         "session_path": str(session_path),
@@ -1179,12 +1243,14 @@ def evaluate_diagnostic_jsonl_session(session_path: Path) -> Dict[str, Any]:
         "malformed_lines_count": malformed_lines_count,
         "camera_resolution": camera_meta.get("camera_resolution") or header.get("camera_resolution"),
         "actual_fps": camera_meta.get("actual_fps") or header.get("actual_fps"),
+        "effective_processing_fps": effective_fps,
         "calibration_file": mapping_cfg.get("calibration_file"),
         "calibration_valid": mapping_cfg.get("calibration_valid"),
         "state_transitions_count": len(state_transitions),
         "trials_count": len(trial_summaries),
         "completed_trial_ends_count": completed_trial_ends_count,
         "outcome_counts": outcome_counts,
+        "stage_metrics": stage_metrics,
         "trials": trial_summaries,
     }
 
@@ -1261,6 +1327,32 @@ def format_diagnostic_mode_report(session_results: Sequence[Dict[str, Any]]) -> 
                 f"{pinch_str} | {clicks_str} | {sel_str} | {trk_str} |"
             )
 
+    lines.extend([
+        "",
+        "## 3. Staged Validation & Aggregate Metrics",
+        "",
+        "| Session File | Trials | Successes (Rate) | MISS / TIMEOUT | Target Entry Rate | Min / Mean Dist (px) | Mean Acq Time (s) | Mean / Max Click Err (px) | Tracking Losses | Effective FPS | Unreachable Targets |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |",
+    ])
+    for sr in session_results:
+        sm = sr.get("stage_metrics") or {}
+        min_d = f"{sm['min_cursor_to_target_dist_px']:.2f}" if sm.get("min_cursor_to_target_dist_px") is not None else "N/A"
+        mean_d = f"{sm['mean_min_cursor_to_target_dist_px']:.2f}" if sm.get("mean_min_cursor_to_target_dist_px") is not None else "N/A"
+        acq_s = f"{sm['mean_acquisition_time_s']:.3f}s" if sm.get("mean_acquisition_time_s") is not None else "N/A"
+        mean_err = f"{sm['mean_click_error_px']:.2f}" if sm.get("mean_click_error_px") is not None else "N/A"
+        max_err = f"{sm['max_click_error_px']:.2f}" if sm.get("max_click_error_px") is not None else "N/A"
+        fps_str = f"{sm['effective_processing_fps']:.2f}" if sm.get("effective_processing_fps") is not None else "N/A"
+        unreach = sm.get("unreachable_targets") or []
+        unreach_str = "None" if not unreach else ", ".join(f"{u['trial_id']}@{u['target_pos']}" for u in unreach)
+        lines.append(
+            f"| `{sr.get('session_file')}` | {sm.get('trials_count', 0)} | "
+            f"**{sm.get('successful_selections', 0)}** ({sm.get('success_rate_pct', 0.0):.1f}%) | "
+            f"{sm.get('miss_count', 0)} / {sm.get('timeout_count', 0)} | "
+            f"{sm.get('target_entry_rate_pct', 0.0):.1f}% | "
+            f"{min_d} / {mean_d} | {acq_s} | {mean_err} / {max_err} | "
+            f"{sm.get('tracking_loss_episodes', 0)} | {fps_str} | {unreach_str} |"
+        )
+
     return "\n".join(lines)
 
 
@@ -1277,8 +1369,8 @@ def run_diagnostic_mode_evaluation(
     if session_files:
         candidates = [Path(p) for p in session_files]
     elif logs_dir.is_dir():
-        run2_candidates = sorted(logs_dir.glob("session_diagnostic_central_run2*.jsonl"))
-        candidates = run2_candidates if run2_candidates else sorted(logs_dir.glob("session_diagnostic*.jsonl"))
+        run_candidates = sorted(logs_dir.glob("session_diagnostic_central_run[23]*.jsonl"))
+        candidates = run_candidates if run_candidates else sorted(logs_dir.glob("session_diagnostic*.jsonl"))
     else:
         candidates = []
 
