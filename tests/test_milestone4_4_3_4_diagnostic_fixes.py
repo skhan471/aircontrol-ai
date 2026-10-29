@@ -482,14 +482,16 @@ class TestFullScreenCoordinateAlignmentAndStagedValidation:
 
         app = QApplication.instance() or QApplication([])
         win = QMainWindow()
-        # Position window across primary screen client area
+        dpr = max(1.0, float(win.devicePixelRatioF()))
+        # Position window across primary screen client area (or full 1920x1080 physical span in offscreen QPA)
         screen = win.screen() or app.primaryScreen()
         avail = screen.availableGeometry()
-        win.setGeometry(avail)
+        if avail.width() * dpr < 1920 or avail.height() * dpr < 900:
+            win.setGeometry(0, 0, int(round(1920.0 / dpr)), int(round(1080.0 / dpr)))
+        else:
+            win.setGeometry(avail)
         overlay = TaskTargetOverlayLayer(win)
         overlay.setGeometry(win.rect())
-
-        dpr = max(1.0, float(overlay.devicePixelRatioF()))
 
         # 9 representative positions: Center, 4 Corners, 4 Edges
         grid_positions = [

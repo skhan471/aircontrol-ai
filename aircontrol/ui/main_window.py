@@ -143,6 +143,9 @@ class PipelineWorker(QThread):
                             self.coordinator.state == ControlState.ACTIVE_CONTROL
                             and landmark_packet.has_hand
                         ):
+                            is_open_hand = not getattr(
+                                self.dispatcher.pinch_detector, "in_rejected_3d_dip", False
+                            )
                             task_info, task_overlay = self.task_runner.step(
                                 timestamp_s=action_event.timestamp_ns / 1e9,
                                 cursor_pos=action_event.cursor_pos,
@@ -150,6 +153,7 @@ class PipelineWorker(QThread):
                                 gesture_name=action_event.gesture_name,
                                 action_dispatched=action_event.action_dispatched,
                                 is_pinch_transition=is_pinch_trans,
+                                is_open_hand=is_open_hand,
                             )
                         elif self.task_runner.current_trial is not None:
                             tr0 = self.task_runner.current_trial

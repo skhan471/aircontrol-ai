@@ -64,6 +64,8 @@ class ActionDispatcher:
         pinch_lock_history_s: float = 0.15,
         pinch_lock_radius_px: int = 30,
         pinch_lock_timeout_s: float = 0.25,
+        pre_pinch_stabilization_max_speed_px_s: Optional[float] = 600.0,
+        pinch_precedence_over_scroll: bool = True,
     ) -> None:
         self.backend = backend
         self.coordinator = coordinator
@@ -80,6 +82,8 @@ class ActionDispatcher:
         self.pinch_lock_history_s = pinch_lock_history_s
         self.pinch_lock_radius_px = pinch_lock_radius_px
         self.pinch_lock_timeout_s = pinch_lock_timeout_s
+        self.pre_pinch_stabilization_max_speed_px_s = pre_pinch_stabilization_max_speed_px_s
+        self.pinch_precedence_over_scroll = pinch_precedence_over_scroll
 
         self._latched_cursor_pos: Optional[Tuple[int, int]] = None
         self._latched_time_ns: int = 0
@@ -173,10 +177,29 @@ class ActionDispatcher:
 
             # 3. Apply adaptive One Euro / Low-Pass filtering
             if self.filter is not None:
-                is_pinching = (
-                    pinch_event in (PinchEvent.PINCH_DOWN, PinchEvent.PINCH_HOLD)
-                    or pinch_dist < (self.pinch_detector.press_threshold * 1.25)
-                )
+                if self.pre_pinch_stabilization_max_speed_px_s is not None:
+                    speed_allows_clamp = (
+                        self.filter.last_speed < self.pre_pinch_stabilization_max_speed_px_s
+                    )
+                    in_rejected_dip = getattr(self.pinch_detector, "in_rejected_3d_dip", False)
+                    is_pinching = (
+                        pinch_event == PinchEvent.PINCH_HOLD
+                        or (
+                            (
+                                pinch_event == PinchEvent.PINCH_DOWN
+                                or (
+                                    pinch_dist < (self.pinch_detector.press_threshold * 1.25)
+                                    and not in_rejected_dip
+                                )
+                            )
+                            and speed_allows_clamp
+                        )
+                    )
+                else:
+                    is_pinching = (
+                        pinch_event in (PinchEvent.PINCH_DOWN, PinchEvent.PINCH_HOLD)
+                        or pinch_dist < (self.pinch_detector.press_threshold * 1.25)
+                    )
                 filt_x, filt_y = self.filter.filter(
                     raw_screen_x,
                     raw_screen_y,
@@ -207,7 +230,14 @@ class ActionDispatcher:
                     # Look backwards in history within pinch_lock_history_s for the most uncurled frame (maximum pinch_dist)
                     locked_x, locked_y = smooth_screen_x, smooth_screen_y
                     window_start = t_sec - self.pinch_lock_history_s
-                    max_reach = self.pinch_lock_radius_px * 2.0
+                    if (
+                        self.pre_pinch_stabilization_max_speed_px_s is not None
+                        and self.filter is not None
+                        and self.filter.last_speed >= self.pre_pinch_stabilization_max_speed_px_s
+                    ):
+                        max_reach = float(self.pinch_lock_radius_px)
+                    else:
+                        max_reach = self.pinch_lock_radius_px * 2.0
 
                     candidates = [
                         h for h in self._pos_history[:-1]
@@ -311,7 +341,19 @@ class ActionDispatcher:
                 dwell_event = dwell_res.event
                 dwell_progress_val = dwell_res.progress
 
-            if scroll_event.has_scroll:
+            has_active_pinch = (
+                pinch_event in (PinchEvent.PINCH_DOWN, PinchEvent.PINCH_HOLD, PinchEvent.PINCH_UP)
+                or self._pinch_down_active
+            )
+            effective_has_scroll = (
+                scroll_event.has_scroll and not has_active_pinch
+                if self.pinch_precedence_over_scroll
+                else scroll_event.has_scroll
+            )
+            if not effective_has_scroll:
+                scroll_dy = 0
+
+            if effective_has_scroll:
                 gesture_name = f"SCROLL_{'UP' if scroll_dy > 0 else 'DOWN'}"
             elif pinch_event == PinchEvent.PINCH_DOWN:
                 gesture_name = "PINCH_CLICK"
@@ -330,7 +372,7 @@ class ActionDispatcher:
             admitted, epoch, current_state = self.coordinator.try_admit_dispatch()
             if admitted:
                 try:
-                    if scroll_event.has_scroll:
+                    if effective_has_scroll:
                         if self.coordinator.is_epoch_valid(epoch):
                             self.backend.scroll(dx=0, dy=scroll_dy)
                             dispatched = self.coordinator.is_epoch_valid(epoch)

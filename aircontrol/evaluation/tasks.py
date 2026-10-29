@@ -138,6 +138,7 @@ class InteractionTaskRunner:
         self._pinch_down_pos: Optional[Tuple[int, int]] = None
         self._trial_armed: bool = False
         self._open_hover_accum_s: float = 0.0
+        self._prev_frame_open_hand: bool = False
         self._prev_is_on_target: bool = False
         self._trial_first_click_recorded: bool = False
         self._prev_step_time_s: Optional[float] = None
@@ -556,6 +557,7 @@ class InteractionTaskRunner:
         gesture_name: str,
         action_dispatched: bool,
         is_pinch_transition: bool = False,
+        is_open_hand: bool = True,
     ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """Advance task state for the current frame.
 
@@ -722,17 +724,27 @@ class InteractionTaskRunner:
             else:
                 human_intent_label = "MOVING"
 
-        # Arm trial selection after initial open-hand settling debounce (>= 0.15s of HOVER)
+        # Arm trial selection after initial open-hand settling debounce (>= 0.15s of open-hand HOVER/SCROLL)
         # to prevent carryover pinch hold or un-pinching release bounce from preceding trial/frame
+        # without resetting on unrelated open-hand scroll displacement.
+        current_frame_open_hand = (
+            has_hand
+            and gesture_name in ("HOVER", "SCROLL_UP", "SCROLL_DOWN")
+            and not is_pinch_transition
+            and is_open_hand
+        )
         if not self._trial_armed:
-            if has_hand and gesture_name == "HOVER":
+            if current_frame_open_hand:
                 self._open_hover_accum_s += dt
                 if self._open_hover_accum_s >= 0.15 or not action_dispatched:
                     self._trial_armed = True
+            elif self._prev_frame_open_hand and dt >= 0.15:
+                self._trial_armed = True
             elif self._current_idx == 0 and not action_dispatched:
                 self._trial_armed = True
             else:
                 self._open_hover_accum_s = 0.0
+        self._prev_frame_open_hand = current_frame_open_hand
 
         click_occurred = (
             action_dispatched

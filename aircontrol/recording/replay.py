@@ -158,11 +158,26 @@ class DeterministicReplayer:
 
         session_id = header.get("session_id", session_file_path.stem)
         recorded_preset = header.get("preset", "m2_default")
-        if self._explicit_config is None and self._explicit_preset is None and recorded_preset:
-            try:
-                self.config = AppConfig.from_preset(recorded_preset)
-            except Exception:
-                pass
+        header_cfg = header.get("config")
+        if self._explicit_config is None:
+            if (
+                isinstance(header_cfg, dict)
+                and header_cfg
+                and (self._explicit_preset is None or self._explicit_preset == recorded_preset)
+            ):
+                try:
+                    self.config = AppConfig.model_validate(header_cfg)
+                except Exception:
+                    if recorded_preset:
+                        try:
+                            self.config = AppConfig.from_preset(recorded_preset)
+                        except Exception:
+                            pass
+            elif self._explicit_preset is None and recorded_preset:
+                try:
+                    self.config = AppConfig.from_preset(recorded_preset)
+                except Exception:
+                    pass
         is_cross_preset = (self.config.preset != recorded_preset)
         res = header.get("camera_resolution", [640, 480])
         cam_w, cam_h = int(res[0]), int(res[1])
@@ -187,19 +202,24 @@ class DeterministicReplayer:
             initial_state = ControlState.ACTIVE_CONTROL
         coordinator = ControlCoordinator(backend=backend, initial_state=initial_state)
 
-        mapper = CoordinateMapper(
+        is_frozen_m3_preset = self.config.preset in (
+            "baseline_raw",
+            "m2_default",
+            "m3_fixed",
+            "m3_one_euro",
+            "m3_pinch_aware",
+        )
+
+        mapper = CoordinateMapper.from_config(
+            self.config.mapping,
             screen_size=backend.get_screen_size(),
-            anchor=self.config.mapping.anchor,
-            active_margin_x=self.config.mapping.active_margin_x,
-            active_margin_y=self.config.mapping.active_margin_y,
-            mirror_x=self.config.mapping.mirror_x,
-            mirror_y=self.config.mapping.mirror_y,
         )
         pinch_detector = PinchDetector(
             press_threshold=self.config.gesture.press_threshold,
             release_threshold=self.config.gesture.release_threshold,
             hysteresis_enabled=self.config.gesture.hysteresis_enabled,
             rearm_enabled=self.config.gesture.rearm_enabled,
+            depth_consistency_enabled=not is_frozen_m3_preset,
         )
         scroll_detector = ScrollDetector(scroll_threshold=self.config.gesture.scroll_threshold)
 
@@ -239,6 +259,12 @@ class DeterministicReplayer:
             latch_timeout_s=self.config.gesture.latch_timeout_s,
             intent_classifier=intent_inst,
             dwell_detector=dwell_inst,
+            pinch_lock_enabled=self.config.gesture.pinch_lock_enabled,
+            pinch_lock_history_s=self.config.gesture.pinch_lock_history_s,
+            pinch_lock_radius_px=self.config.gesture.pinch_lock_radius_px,
+            pinch_lock_timeout_s=self.config.gesture.pinch_lock_timeout_s,
+            pre_pinch_stabilization_max_speed_px_s=None if is_frozen_m3_preset else 600.0,
+            pinch_precedence_over_scroll=not is_frozen_m3_preset,
         )
 
         comparisons: List[ReplayComparison] = []
