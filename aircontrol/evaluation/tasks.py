@@ -137,6 +137,7 @@ class InteractionTaskRunner:
         self._active_task_name: Optional[str] = None
         self._pinch_down_pos: Optional[Tuple[int, int]] = None
         self._trial_armed: bool = False
+        self._has_departed_start: bool = True
         self._open_hover_accum_s: float = 0.0
         self._prev_frame_open_hand: bool = False
         self._prev_is_on_target: bool = False
@@ -463,6 +464,7 @@ class InteractionTaskRunner:
         self._pinch_down_pos = None
         self._prev_has_hand = True
         self._trial_armed = False
+        self._has_departed_start = (trial.movement_distance_px <= 100.0)
         self._open_hover_accum_s = 0.0
         self._prev_is_on_target = False
         self._trial_first_click_recorded = False
@@ -724,6 +726,11 @@ class InteractionTaskRunner:
             else:
                 human_intent_label = "MOVING"
 
+        # Check transit departure from previous target location for cross-screen trials
+        dist_from_start = math.hypot(cursor_pos[0] - trial.start_pos[0], cursor_pos[1] - trial.start_pos[1])
+        if dist_from_start > max(64.0, radius * 1.25):
+            self._has_departed_start = True
+
         # Arm trial selection after initial open-hand settling debounce (>= 0.15s of open-hand HOVER/SCROLL)
         # to prevent carryover pinch hold or un-pinching release bounce from preceding trial/frame
         # without resetting on unrelated open-hand scroll displacement.
@@ -736,9 +743,9 @@ class InteractionTaskRunner:
         if not self._trial_armed:
             if current_frame_open_hand:
                 self._open_hover_accum_s += dt
-                if self._open_hover_accum_s >= 0.15 or not action_dispatched:
+                if (self._open_hover_accum_s >= 0.15 or not action_dispatched) and self._has_departed_start:
                     self._trial_armed = True
-            elif self._prev_frame_open_hand and dt >= 0.15:
+            elif self._prev_frame_open_hand and dt >= 0.15 and self._has_departed_start:
                 self._trial_armed = True
             elif self._current_idx == 0 and not action_dispatched:
                 self._trial_armed = True

@@ -235,11 +235,17 @@ class PinchDetector:
         norm_dist, _ = self.calculate_normalized_distance(hand, image_width, image_height)
         d2d = self._last_2d_distance
 
+        eff_release_dist = (
+            max(norm_dist, d2d / self.max_2d_agreement_ratio)
+            if (self.depth_consistency_enabled and d2d is not None)
+            else norm_dist
+        )
+
         if not self._is_pressed:
-            if self.rearm_enabled and not self._is_rearmed and norm_dist >= self.release_threshold:
+            if self.rearm_enabled and not self._is_rearmed and eff_release_dist >= self.release_threshold:
                 self._is_rearmed = True
                 self._rejected_3d_dip_frames = 0
-            elif norm_dist >= self.release_threshold:
+            elif eff_release_dist >= self.release_threshold:
                 self._rejected_3d_dip_frames = 0
 
             can_press = self._is_rearmed if self.rearm_enabled else True
@@ -276,10 +282,10 @@ class PinchDetector:
                 return (PinchEvent.NONE, eff_dist)
             return (PinchEvent.NONE, norm_dist)
         else:
-            if norm_dist > self.release_threshold:
+            if eff_release_dist > self.release_threshold:
                 self._is_pressed = False
                 self._is_rearmed = (
-                    (norm_dist >= self.release_threshold) if self.rearm_enabled else True
+                    (eff_release_dist >= self.release_threshold) if self.rearm_enabled else True
                 )
                 self._rejected_3d_dip_frames = 0
                 return (PinchEvent.PINCH_UP, norm_dist)
