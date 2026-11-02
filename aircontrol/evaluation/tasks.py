@@ -139,6 +139,7 @@ class InteractionTaskRunner:
         self._trial_armed: bool = False
         self._trial_start_cursor: Optional[Tuple[int, int]] = None
         self._has_departed_start: bool = True
+        self._has_entered_vicinity: bool = True
         self._open_hover_accum_s: float = 0.0
         self._prev_frame_open_hand: bool = False
         self._prev_is_on_target: bool = False
@@ -467,6 +468,9 @@ class InteractionTaskRunner:
         self._trial_armed = False
         self._trial_start_cursor = None
         self._has_departed_start = (trial.movement_distance_px <= 100.0)
+        self._has_entered_vicinity = (
+            trial.movement_distance_px <= 100.0 or trial.task_name != "TARGET_ACQUISITION"
+        )
         self._open_hover_accum_s = 0.0
         self._prev_is_on_target = False
         self._trial_first_click_recorded = False
@@ -730,9 +734,27 @@ class InteractionTaskRunner:
             else:
                 human_intent_label = "MOVING"
 
-        # Check transit departure from previous target location for cross-screen trials
-        dist_from_start = math.hypot(cursor_pos[0] - trial.start_pos[0], cursor_pos[1] - trial.start_pos[1])
-        if dist_from_start > max(64.0, radius * 1.25) or dist_to_target <= radius * 1.5:
+        # Target approach and start departure synchronization for cross-screen acquisition
+        if self._trial_start_cursor is None and has_hand:
+            self._trial_start_cursor = cursor_pos
+
+        vicinity_radius = max(250.0, radius * 3.0)
+        if dist_to_target <= vicinity_radius:
+            self._has_entered_vicinity = True
+
+        sx, sy = trial.start_pos
+        dist_from_nom = math.hypot(cursor_pos[0] - sx, cursor_pos[1] - sy)
+        dist_from_act = (
+            math.hypot(cursor_pos[0] - self._trial_start_cursor[0], cursor_pos[1] - self._trial_start_cursor[1])
+            if self._trial_start_cursor is not None
+            else 0.0
+        )
+        min_dep = max(64.0, radius * 1.25)
+        if (
+            (dist_from_nom > min_dep and dist_from_act > min_dep)
+            or dist_to_target <= radius * 1.5
+            or self._has_entered_vicinity
+        ):
             self._has_departed_start = True
 
         # Arm trial selection after initial open-hand settling debounce (>= 0.15s of open-hand HOVER/SCROLL)
@@ -740,7 +762,7 @@ class InteractionTaskRunner:
         # without resetting on unrelated open-hand scroll displacement.
         current_frame_open_hand = (
             has_hand
-            and gesture_name in ("HOVER", "SCROLL_UP", "SCROLL_DOWN")
+            and gesture_name in ("HOVER", "NONE", "SCROLL_UP", "SCROLL_DOWN")
             and not is_pinch_transition
             and is_open_hand
         )
@@ -768,8 +790,22 @@ class InteractionTaskRunner:
         selection_outcome = None
 
         if click_occurred:
-            if not trial.requires_click:
+            is_target_acq = (trial.task_name == "TARGET_ACQUISITION")
+            is_in_selection_zone = (not is_target_acq) or self._has_entered_vicinity or is_on_target
+
+            if not trial.requires_click or not is_in_selection_zone:
                 trial.false_clicks_count += 1
+                self._emit({
+                    "event_subtype": "false_click",
+                    "task_name": trial.task_name,
+                    "trial_id": trial.trial_id,
+                    "timestamp_s": round(timestamp_s, 6),
+                    "timestamp_ns": int(timestamp_s * 1e9),
+                    "cursor_pos": list(cursor_pos),
+                    "dist_to_target_px": round(dist_to_target, 2),
+                    "gesture": gesture_name,
+                    "in_transit": not self._has_entered_vicinity,
+                })
             else:
                 selection_attempted = True
                 trial.attempts_count += 1
@@ -822,7 +858,7 @@ class InteractionTaskRunner:
                         })
         elif trial.outcome is None and elapsed_s >= trial.duration_limit_s:
             if trial.requires_click:
-                outcome = "TIMEOUT" if trial.attempts_count == 0 else "MISS"
+                outcome = "TIMEOUT" if (trial.attempts_count == 0 and trial.false_clicks_count == 0) else "MISS"
                 trial.eventual_success = False
             elif trial.task_name in ("DIAGNOSTIC_HOVER", "DIAGNOSTIC_DWELL"):
                 outcome = "TIMEOUT"
