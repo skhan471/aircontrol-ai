@@ -105,6 +105,7 @@ def create_pipeline_for_preset(
     intent_inst = RuleBasedIntentClassifier(config=config.intent) if config.intent.enabled else None
     dwell_inst = DwellDetector(config=config.dwell) if config.dwell.enabled else None
 
+    is_frozen_m3 = (preset_name in ("baseline_raw", "m2_default", "m3_fixed", "m3_one_euro", "m3_pinch_aware"))
     dispatcher = ActionDispatcher(
         backend=backend,
         coordinator=coordinator,
@@ -121,6 +122,8 @@ def create_pipeline_for_preset(
         pinch_lock_history_s=config.gesture.pinch_lock_history_s,
         pinch_lock_radius_px=config.gesture.pinch_lock_radius_px,
         pinch_lock_timeout_s=config.gesture.pinch_lock_timeout_s,
+        pre_pinch_stabilization_max_speed_px_s=None if is_frozen_m3 else 700.0,
+        pinch_precedence_over_scroll=not is_frozen_m3,
     )
     return dispatcher, coordinator, backend
 

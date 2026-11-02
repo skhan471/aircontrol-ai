@@ -137,6 +137,7 @@ class InteractionTaskRunner:
         self._active_task_name: Optional[str] = None
         self._pinch_down_pos: Optional[Tuple[int, int]] = None
         self._trial_armed: bool = False
+        self._trial_start_cursor: Optional[Tuple[int, int]] = None
         self._has_departed_start: bool = True
         self._open_hover_accum_s: float = 0.0
         self._prev_frame_open_hand: bool = False
@@ -464,6 +465,7 @@ class InteractionTaskRunner:
         self._pinch_down_pos = None
         self._prev_has_hand = True
         self._trial_armed = False
+        self._trial_start_cursor = None
         self._has_departed_start = (trial.movement_distance_px <= 100.0)
         self._open_hover_accum_s = 0.0
         self._prev_is_on_target = False
@@ -580,6 +582,8 @@ class InteractionTaskRunner:
         trial.frames_total += 1
         if has_hand:
             trial.frames_tracked += 1
+            if self._trial_start_cursor is None:
+                self._trial_start_cursor = cursor_pos
         elif self._prev_has_hand:
             trial.tracking_loss_episodes += 1
         self._prev_has_hand = has_hand
@@ -728,7 +732,7 @@ class InteractionTaskRunner:
 
         # Check transit departure from previous target location for cross-screen trials
         dist_from_start = math.hypot(cursor_pos[0] - trial.start_pos[0], cursor_pos[1] - trial.start_pos[1])
-        if dist_from_start > max(64.0, radius * 1.25):
+        if dist_from_start > max(64.0, radius * 1.25) or dist_to_target <= radius * 1.5:
             self._has_departed_start = True
 
         # Arm trial selection after initial open-hand settling debounce (>= 0.15s of open-hand HOVER/SCROLL)

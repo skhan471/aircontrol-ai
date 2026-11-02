@@ -263,7 +263,7 @@ class DeterministicReplayer:
             pinch_lock_history_s=self.config.gesture.pinch_lock_history_s,
             pinch_lock_radius_px=self.config.gesture.pinch_lock_radius_px,
             pinch_lock_timeout_s=self.config.gesture.pinch_lock_timeout_s,
-            pre_pinch_stabilization_max_speed_px_s=None if is_frozen_m3_preset else 600.0,
+            pre_pinch_stabilization_max_speed_px_s=None if is_frozen_m3_preset else 700.0,
             pinch_precedence_over_scroll=not is_frozen_m3_preset,
         )
 

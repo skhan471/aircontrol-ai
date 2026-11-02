@@ -457,7 +457,7 @@ class AppConfig(BaseModel):
             data["gesture"]["press_threshold"] = 0.32
             data["gesture"]["release_threshold"] = 0.40
             data["gesture"]["pinch_lock_enabled"] = True
-            data["gesture"]["pinch_lock_history_s"] = 0.15
+            data["gesture"]["pinch_lock_history_s"] = 0.35
             data["gesture"]["pinch_lock_radius_px"] = 30
             data["gesture"]["pinch_lock_timeout_s"] = 0.45
             data["intent"]["press_threshold"] = 0.32

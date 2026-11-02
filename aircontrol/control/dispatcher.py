@@ -64,7 +64,7 @@ class ActionDispatcher:
         pinch_lock_history_s: float = 0.15,
         pinch_lock_radius_px: int = 30,
         pinch_lock_timeout_s: float = 0.25,
-        pre_pinch_stabilization_max_speed_px_s: Optional[float] = 600.0,
+        pre_pinch_stabilization_max_speed_px_s: Optional[float] = 700.0,
         pinch_precedence_over_scroll: bool = True,
     ) -> None:
         self.backend = backend
@@ -353,9 +353,20 @@ class ActionDispatcher:
             if not effective_has_scroll:
                 scroll_dy = 0
 
+            # Ballistic movement click suppression:
+            # If cursor speed exceeds pre_pinch_stabilization_max_speed_px_s during transit,
+            # suppress discrete click onset (PINCH_DOWN) to prevent in-flight false selections.
+            # Active selections/drags (where _pinch_down_active is True) are never interrupted by speed.
+            is_ballistic_down = (
+                pinch_event == PinchEvent.PINCH_DOWN
+                and self.pre_pinch_stabilization_max_speed_px_s is not None
+                and self.filter is not None
+                and self.filter.last_speed >= self.pre_pinch_stabilization_max_speed_px_s
+            )
+
             if effective_has_scroll:
                 gesture_name = f"SCROLL_{'UP' if scroll_dy > 0 else 'DOWN'}"
-            elif pinch_event == PinchEvent.PINCH_DOWN:
+            elif pinch_event == PinchEvent.PINCH_DOWN and not is_ballistic_down:
                 gesture_name = "PINCH_CLICK"
             elif pinch_event == PinchEvent.PINCH_HOLD:
                 is_held = (self._pinch_locked_pos is not None) if self.pinch_lock_enabled else (self._latched_cursor_pos is not None)
@@ -386,7 +397,7 @@ class ActionDispatcher:
                         # Centralized click arbitration: pinch onset always preempts dwell click
                         # Explicit prevention of repeated click dispatch during a single continuous pinch
                         if self.coordinator.is_epoch_valid(epoch):
-                            if pinch_event == PinchEvent.PINCH_DOWN:
+                            if pinch_event == PinchEvent.PINCH_DOWN and not is_ballistic_down:
                                 if not self._pinch_down_active:
                                     self.backend.mouse_down(MouseButton.LEFT)
                                     self._pinch_down_active = True
