@@ -74,6 +74,15 @@ def _extract_session_dataset(
             and task_gt.get("label_source") == "human_task_protocol"
         ):
             lbl = task_gt.get("human_intent_label")
+            # Ground-truth provenance check (aligned with verify_learned_intent_data_readiness):
+            # GESTURE_TRANSITION during an unacquired/missed trial (selection_outcome == 'MISS' or is_on_target == False)
+            # is an automatically derived proxy from the heuristic pinch detector, NOT verified human selection intent.
+            if lbl == "GESTURE_TRANSITION":
+                outcome = task_gt.get("selection_outcome")
+                is_on = task_gt.get("is_on_target")
+                if outcome == "MISS" or is_on is False:
+                    continue
+
             if lbl in CANONICAL_INTENT_CLASSES:
                 X_rows.append(NumpyLogisticIntentClassifier.features_to_vector(feats))
                 y_true.append(str(lbl))

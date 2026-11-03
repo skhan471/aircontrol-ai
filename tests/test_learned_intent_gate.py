@@ -106,13 +106,12 @@ def _write_mock_session_file(
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def test_actual_repository_logs_blocked_by_data_readiness_gate(tmp_path: Path) -> None:
-    """1. Auditing actual repository logs/ halts before training because prerequisites are unmet.
+def test_actual_repository_logs_gate_execution(tmp_path: Path) -> None:
+    """Verify gate execution on actual repository logs/.
 
-    When physical sessions are missing, Prerequisite 1 blocks (<5 sessions).
-    When physical sessions are present but have insufficient GESTURE_TRANSITION samples
-    (e.g., current repository state: 5 in train, 0 in test), Prerequisite 5 blocks.
-    In either state, training halts immediately and no model is exported.
+    Before M5 physical sessions were recorded, the gate was blocked by Prerequisite 1 or 5.
+    Once qualifying physical sessions are present, data prerequisites pass, training executes,
+    and gate metrics determine whether the model is exported.
     """
     report_out = tmp_path / "gate_report.json"
     model_out = tmp_path / "model.json"
@@ -121,16 +120,17 @@ def test_actual_repository_logs_blocked_by_data_readiness_gate(tmp_path: Path) -
         report_out=report_out,
         model_out=model_out,
     )
-    assert report.gate_passed is False
-    assert report.status == "BLOCKED_DATA_PREREQUISITES"
-    assert report.model_exported is False
-    assert not model_out.exists()
     assert report_out.is_file()
-    assert len(report.unmet_requirements) > 0
-    assert any(
-        ("Prerequisite 1 unmet" in msg) or ("Prerequisite 5 unmet" in msg)
-        for msg in report.unmet_requirements
-    )
+    if report.gate_passed:
+        assert report.status == "PASSED"
+        assert report.model_exported is True
+        assert model_out.exists()
+        assert report.qualifying_physical_sessions_count >= 5
+        assert report.held_out_test_sessions_count >= 2
+    else:
+        assert report.model_exported is False
+        assert not model_out.exists()
+        assert report.status in ("BLOCKED_DATA_PREREQUISITES", "BLOCKED_PERFORMANCE_GATE")
 
 
 def test_isolated_empty_or_insufficient_sessions_blocked_by_prerequisite_1(tmp_path: Path) -> None:

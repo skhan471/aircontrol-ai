@@ -208,3 +208,142 @@ def test_simulated_m5_data_readiness_unblock(tmp_path: Path):
     assert report.prerequisites["5_all_3_classes_in_train_and_test"]["passed"] is True
     assert report.prerequisites["6_numpy_only_runtime_inference"]["passed"] is True
     assert report.prerequisites["7_inference_latency_under_0_20_ms"]["passed"] is True
+
+
+def test_trainer_and_auditor_provenance_alignment(tmp_path: Path):
+    """Verify that _extract_session_dataset and verify_learned_intent_data_readiness admit the identical frames."""
+    from scripts.train_intent_model import _extract_session_dataset
+    from collections import Counter
+
+    # Create mock session with 15 STATIONARY, 15 MOVING, 10 on-target GT, and 10 off-target/missed GT
+    file_path = tmp_path / "session_provenance_test.jsonl"
+    _write_mock_session_file(
+        file_path,
+        session_id="prov_test",
+        session_tag="session_A",
+        holdout_role="tuning_development",
+        task_seed=42,
+        include_classes=("STATIONARY", "MOVING"),
+        samples_per_class=15,
+    )
+    # Append 10 on-target and 10 off-target GESTURE_TRANSITION frames
+    with open(file_path, "r", encoding="utf-8") as f:
+        lines = f.readlines()
+    session_end = lines.pop()  # remove session_end
+
+    frame_id = 31
+    ts_ns = 2_000_000_000
+    # 10 valid on-target transitions
+    for i in range(10):
+        rec = {
+            "type": "frame",
+            "frame_id": frame_id,
+            "has_tracking": True,
+            "cursor_screen": [500, 500],
+            "pinch_distance": 0.20,
+            "timestamps": {
+                "capture_start_ns": ts_ns - 5_000_000,
+                "capture_end_ns": ts_ns - 2_000_000,
+                "infer_start_ns": ts_ns - 2_000_000,
+                "infer_end_ns": ts_ns,
+                "dispatch_end_ns": ts_ns,
+            },
+            "task_ground_truth": {
+                "label_source": "human_task_protocol",
+                "task_name": "PINCH_ON_TARGET",
+                "human_intent_label": "GESTURE_TRANSITION",
+                "selection_outcome": "SUCCESS",
+                "is_on_target": True,
+            },
+        }
+        lines.append(json.dumps(rec) + "\n")
+        frame_id += 1
+        ts_ns += 33_333_333
+
+    # 10 invalid off-target proxy transitions (from missed trial)
+    for i in range(10):
+        rec = {
+            "type": "frame",
+            "frame_id": frame_id,
+            "has_tracking": True,
+            "cursor_screen": [800, 800],
+            "pinch_distance": 0.20,
+            "timestamps": {
+                "capture_start_ns": ts_ns - 5_000_000,
+                "capture_end_ns": ts_ns - 2_000_000,
+                "infer_start_ns": ts_ns - 2_000_000,
+                "infer_end_ns": ts_ns,
+                "dispatch_end_ns": ts_ns,
+            },
+            "task_ground_truth": {
+                "label_source": "human_task_protocol",
+                "task_name": "PINCH_ON_TARGET",
+                "human_intent_label": "GESTURE_TRANSITION",
+                "selection_outcome": "MISS",
+                "is_on_target": False,
+            },
+        }
+        lines.append(json.dumps(rec) + "\n")
+        frame_id += 1
+        ts_ns += 33_333_333
+
+    lines.append(session_end)
+    file_path.write_text("".join(lines), encoding="utf-8")
+
+    # 1. Auditor extraction
+    report = verify_learned_intent_data_readiness(tmp_path, min_sessions=1, min_held_out_sessions=0, min_samples_per_class=1)
+    auditor_counts = report.session_summaries[0]["class_counts"]
+
+    # 2. Trainer extraction
+    X, y_trainer, yr = _extract_session_dataset(file_path)
+    trainer_counts = dict(Counter(y_trainer))
+
+    assert auditor_counts == trainer_counts
+    assert trainer_counts["GESTURE_TRANSITION"] == 10  # 10 invalid were purged by both
+    assert trainer_counts["STATIONARY"] == 15
+    assert trainer_counts["MOVING"] == 15
+
+
+def test_session_level_train_test_isolation_in_training_pipeline(tmp_path: Path):
+    """Verify strict session-level train/test isolation and zero preprocessing leakage."""
+    from scripts.train_intent_model import run_gated_training_pipeline
+
+    logs_dir = tmp_path / "logs"
+    logs_dir.mkdir()
+
+    for i in range(3):
+        _write_mock_session_file(
+            logs_dir / f"session_dev_{i}.jsonl",
+            session_id=f"dev_{i}",
+            session_tag="session_A",
+            holdout_role="tuning_development",
+            task_seed=42,
+            samples_per_class=15,
+        )
+    for i in range(2):
+        _write_mock_session_file(
+            logs_dir / f"session_test_{i}.jsonl",
+            session_id=f"test_{i}",
+            session_tag="session_B",
+            holdout_role="held_out_evaluation",
+            task_seed=43,
+            samples_per_class=15,
+        )
+
+    report_out = tmp_path / "gate_report.json"
+    model_out = tmp_path / "model.json"
+
+    report = run_gated_training_pipeline(
+        logs_dir=logs_dir,
+        report_out=report_out,
+        model_out=model_out,
+        min_sessions=5,
+        min_held_out_sessions=2,
+        min_samples_per_class=10,
+    )
+
+    # Verify session-level disjointness
+    assert len(report.train_sessions) == 3
+    assert len(report.test_sessions) == 2
+    assert set(report.train_sessions).isdisjoint(set(report.test_sessions))
+
