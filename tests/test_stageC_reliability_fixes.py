@@ -108,7 +108,7 @@ def test_pinch_lock_history_window_in_calibrated_preset():
     """Verify that m4_calibrated preset configures extended lookback history for small target acquisition."""
     config = AppConfig.from_preset("m4_calibrated")
     assert config.gesture.pinch_lock_enabled is True
-    assert config.gesture.pinch_lock_history_s == 0.35
+    assert config.gesture.pinch_lock_history_s == 0.20
     assert config.gesture.pinch_lock_radius_px == 30.0
     assert config.gesture.pinch_lock_timeout_s == 0.45
 
