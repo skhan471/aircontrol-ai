@@ -347,3 +347,96 @@ def test_session_level_train_test_isolation_in_training_pipeline(tmp_path: Path)
     assert len(report.test_sessions) == 2
     assert set(report.train_sessions).isdisjoint(set(report.test_sessions))
 
+
+def test_macro_f1_mathematical_consistency_and_per_class_average():
+    """Verify that compute_macro_f1 mathematically equals the exact unweighted average of per-class F1 scores.
+
+    Audit check for Milestone 5 reporting integrity:
+    1. Per-class F1 = 2 * (Prec * Rec) / (Prec + Rec) = 2*TP / (2*TP + FP + FN).
+    2. Macro-F1 = mean([F1_stationary, F1_moving, F1_gesture_transition]).
+    3. No denominator distortion or label ordering divergence.
+    """
+    from aircontrol.intent.learned import CANONICAL_INTENT_CLASSES, compute_macro_f1
+    import numpy as np
+
+    # Synthetic reference set
+    y_true = ["STATIONARY"] * 50 + ["MOVING"] * 200 + ["GESTURE_TRANSITION"] * 30
+    y_pred = (
+        ["STATIONARY"] * 30 + ["MOVING"] * 15 + ["GESTURE_TRANSITION"] * 5
+        + ["STATIONARY"] * 40 + ["MOVING"] * 140 + ["GESTURE_TRANSITION"] * 20
+        + ["STATIONARY"] * 2 + ["MOVING"] * 8 + ["GESTURE_TRANSITION"] * 20
+    )
+
+    per_class_f1s = []
+    for cls_name in CANONICAL_INTENT_CLASSES:
+        tp = sum(1 for yt, yp in zip(y_true, y_pred) if yt == cls_name and yp == cls_name)
+        fp = sum(1 for yt, yp in zip(y_true, y_pred) if yt != cls_name and yp == cls_name)
+        fn = sum(1 for yt, yp in zip(y_true, y_pred) if yt == cls_name and yp != cls_name)
+        denom = 2 * tp + fp + fn
+        f1 = (2.0 * tp / denom) if denom > 0 else 0.0
+        per_class_f1s.append(f1)
+
+    macro_from_average = float(np.mean(per_class_f1s))
+    macro_from_function = compute_macro_f1(y_true, y_pred)
+    assert abs(macro_from_average - macro_from_function) < 1e-9
+
+
+def test_serialized_intent_model_held_out_metrics_numerical_audit():
+    """Verify that serialized model metrics on held-out test sessions exactly match audited reference values."""
+    from scripts.train_intent_model import _extract_session_dataset
+    from aircontrol.intent.learned import CANONICAL_INTENT_CLASSES, NumpyLogisticIntentClassifier, compute_macro_f1
+    import numpy as np
+
+    model_path = Path("models/learned_intent_logistic.json")
+    if not model_path.exists():
+        pytest.skip("Serialized model not yet exported.")
+
+    clf = NumpyLogisticIntentClassifier.load_json(model_path)
+    session_b_path = Path("logs/session_physical_m5_eval_B.jsonl")
+    if not session_b_path.exists():
+        pytest.skip("Held-out physical evaluation session B not present.")
+
+    X_b, y_b, yr_b = _extract_session_dataset(session_b_path)
+    assert len(y_b) == 2218
+
+    # Predictions
+    y_learned = [clf.classes[int(np.argmax(clf.predict_proba_vector(x)))] for x in X_b]
+
+    # Verify per-class F1 for learned model
+    per_class_learned_f1 = []
+    for cls_name in CANONICAL_INTENT_CLASSES:
+        tp = sum(1 for yt, yp in zip(y_b, y_learned) if yt == cls_name and yp == cls_name)
+        fp = sum(1 for yt, yp in zip(y_b, y_learned) if yt != cls_name and yp == cls_name)
+        fn = sum(1 for yt, yp in zip(y_b, y_learned) if yt == cls_name and yp != cls_name)
+        denom = 2 * tp + fp + fn
+        f1 = (2.0 * tp / denom) if denom > 0 else 0.0
+        per_class_learned_f1.append(f1)
+
+    # Audited reference values for Session B:
+    # STATIONARY: F1 ~ 0.3236, MOVING: F1 ~ 0.5652, GESTURE_TRANSITION: F1 ~ 0.5991
+    assert abs(per_class_learned_f1[0] - 0.323577) < 1e-4
+    assert abs(per_class_learned_f1[1] - 0.565156) < 1e-4
+    assert abs(per_class_learned_f1[2] - 0.599061) < 1e-4
+
+    learned_macro = compute_macro_f1(y_b, y_learned)
+    assert abs(learned_macro - float(np.mean(per_class_learned_f1))) < 1e-9
+    assert abs(learned_macro - 0.4959) < 1e-3
+
+    # Verify per-class F1 for rule-based model
+    per_class_rule_f1 = []
+    for cls_name in CANONICAL_INTENT_CLASSES:
+        tp = sum(1 for yt, yp in zip(y_b, yr_b) if yt == cls_name and yp == cls_name)
+        fp = sum(1 for yt, yp in zip(y_b, yr_b) if yt != cls_name and yp == cls_name)
+        fn = sum(1 for yt, yp in zip(y_b, yr_b) if yt == cls_name and yp != cls_name)
+        denom = 2 * tp + fp + fn
+        f1 = (2.0 * tp / denom) if denom > 0 else 0.0
+        per_class_rule_f1.append(f1)
+
+    rule_macro = compute_macro_f1(y_b, yr_b)
+    assert abs(rule_macro - float(np.mean(per_class_rule_f1))) < 1e-9
+    assert abs(rule_macro - 0.3517) < 1e-3
+
+    # Learned must strictly outperform rule-based on Session B
+    assert learned_macro > rule_macro
+
+
