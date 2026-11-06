@@ -110,6 +110,8 @@ class NumpyLogisticIntentClassifier:
         feature_mean: np.ndarray,
         feature_std: np.ndarray,
         classes: Sequence[str] = CANONICAL_INTENT_CLASSES,
+        proximity_gate_enabled: bool = False,
+        proximity_threshold: float = 0.36,
     ) -> None:
         if weights.shape != (len(classes), len(FEATURE_NAMES)):
             raise ValueError(
@@ -126,6 +128,8 @@ class NumpyLogisticIntentClassifier:
             1.0,
         )
         self.classes = tuple(classes)
+        self.proximity_gate_enabled = bool(proximity_gate_enabled)
+        self.proximity_threshold = float(proximity_threshold)
 
     @staticmethod
     def features_to_vector(features: TemporalIntentFeatures) -> np.ndarray:
@@ -151,14 +155,37 @@ class NumpyLogisticIntentClassifier:
         exp_logits = np.exp(logits)
         return exp_logits / np.sum(exp_logits)
 
-    def predict(self, features: TemporalIntentFeatures) -> Tuple[IntentState, Dict[str, float]]:
+    def predict(
+        self,
+        features: TemporalIntentFeatures,
+        pinch_distance: Optional[float] = None,
+    ) -> Tuple[IntentState, Dict[str, float]]:
         """Predict IntentState and class probability dictionary using pure NumPy."""
         vec = self.features_to_vector(features)
         probs = self.predict_proba_vector(vec)
         best_idx = int(np.argmax(probs))
         state_str = self.classes[best_idx]
+        if self.proximity_gate_enabled and state_str == "GESTURE_TRANSITION":
+            dist = pinch_distance if pinch_distance is not None else getattr(features, "pinch_distance", 0.50)
+            if dist > self.proximity_threshold:
+                state_str = "STATIONARY" if probs[0] >= probs[1] else "MOVING"
         prob_dict = {cls_name: round(float(probs[i]), 4) for i, cls_name in enumerate(self.classes)}
         return IntentState(state_str), prob_dict
+
+    def predict_vector(
+        self,
+        x_vec: np.ndarray,
+        pinch_distance: Optional[float] = None,
+    ) -> Tuple[str, np.ndarray]:
+        """Predict class string and probabilities from a 7-D vector, with state-aware proximity decision mechanism."""
+        probs = self.predict_proba_vector(x_vec)
+        best_idx = int(np.argmax(probs))
+        state_str = self.classes[best_idx]
+        if self.proximity_gate_enabled and state_str == "GESTURE_TRANSITION":
+            dist = pinch_distance if pinch_distance is not None else 0.50
+            if dist > self.proximity_threshold:
+                state_str = "STATIONARY" if probs[0] >= probs[1] else "MOVING"
+        return state_str, probs
 
     @classmethod
     def fit_l2_logistic(
@@ -247,18 +274,25 @@ class NumpyLogisticIntentClassifier:
             "bias": self.bias.tolist(),
             "feature_mean": self.feature_mean.tolist(),
             "feature_std": self.feature_std.tolist(),
+            "proximity_gate_enabled": self.proximity_gate_enabled,
+            "proximity_threshold": self.proximity_threshold,
         }
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     @classmethod
     def load_json(cls, path: Path) -> NumpyLogisticIntentClassifier:
         data = json.loads(path.read_text(encoding="utf-8"))
+        dec = data.get("decision_mechanism") or {}
+        prox_enabled = data.get("proximity_gate_enabled", dec.get("proximity_gate_enabled", False))
+        prox_thresh = data.get("proximity_threshold", dec.get("proximity_threshold", 0.36))
         return cls(
             weights=np.asarray(data["weights"], dtype=np.float64),
             bias=np.asarray(data["bias"], dtype=np.float64),
             feature_mean=np.asarray(data["feature_mean"], dtype=np.float64),
             feature_std=np.asarray(data["feature_std"], dtype=np.float64),
             classes=data.get("classes", CANONICAL_INTENT_CLASSES),
+            proximity_gate_enabled=bool(prox_enabled),
+            proximity_threshold=float(prox_thresh),
         )
 
 

@@ -94,6 +94,7 @@ def evaluate_confirmation_session(
     session_path: Path,
     model_path: Path = Path("models/learned_intent_logistic.json"),
     expected_sha256: str = FROZEN_MODEL_SHA256,
+    expected_seed: int = 44,
 ) -> Dict[str, Any]:
     """Audit and evaluate a prospective confirmation session against the frozen model.
 
@@ -134,8 +135,8 @@ def evaluate_confirmation_session(
         header_errors.append(f"Expected session_tag='session_B', got '{session_tag}'")
     if holdout_role != "held_out_evaluation":
         header_errors.append(f"Expected holdout_role='held_out_evaluation', got '{holdout_role}'")
-    if task_seed != 44:
-        header_errors.append(f"Expected task_seed=44, got '{task_seed}'")
+    if task_seed != expected_seed:
+        header_errors.append(f"Expected task_seed={expected_seed}, got '{task_seed}'")
     if task_mode != "ALL":
         header_errors.append(f"Expected task_mode='ALL', got '{task_mode}'")
     if preset != "m4_calibrated":
@@ -159,7 +160,7 @@ def evaluate_confirmation_session(
         raise ValueError(f"TRIAL SEQUENCE VALIDATION FAILED:\n" + "\n".join(f"- {e}" for e in seq_errors))
 
     # 4. Extract qualifying frames using verified ground-truth provenance policy
-    X, y_true, y_rule = _extract_session_dataset(session_path)
+    X, y_true, y_rule, p_dists = _extract_session_dataset(session_path, return_pinch_distances=True)
     if len(y_true) == 0:
         raise ValueError(f"No qualifying frames found in session {session_path}")
 
@@ -170,7 +171,7 @@ def evaluate_confirmation_session(
 
     # 5. Invariant: Learned model prediction on identical qualifying frames
     clf = NumpyLogisticIntentClassifier.load_json(model_path)
-    y_learned = [clf.classes[int(np.argmax(clf.predict_proba_vector(x)))] for x in X]
+    y_learned = [clf.predict_vector(x, pinch_distance=float(pd))[0] for x, pd in zip(X, p_dists)]
 
     learned_results = compute_metrics_and_cm(y_true, y_learned)
     rule_results = compute_metrics_and_cm(y_true, y_rule)
@@ -299,6 +300,12 @@ def main() -> int:
         help="Expected SHA256 digest of frozen model file",
     )
     parser.add_argument(
+        "--expected-seed",
+        type=int,
+        default=44,
+        help="Expected task seed in session header (e.g. 44 or 45)",
+    )
+    parser.add_argument(
         "--json-out",
         type=Path,
         default=None,
@@ -311,6 +318,7 @@ def main() -> int:
             session_path=args.session,
             model_path=args.model,
             expected_sha256=args.expected_sha256,
+            expected_seed=args.expected_seed,
         )
     except Exception as exc:
         print(f"\n[FAIL-CLOSED AUDIT ERROR]: {exc}\n", file=sys.stderr)

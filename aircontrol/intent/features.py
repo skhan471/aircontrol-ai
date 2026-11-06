@@ -56,6 +56,7 @@ class TemporalIntentFeatures:
     sample_count: int = 0
     is_valid: bool = False
     instantaneous_speed_px_s: float = 0.0
+    pinch_distance: float = 0.50
 
     def to_vector(self) -> np.ndarray:
         """Return the 7-element canonical feature vector in FEATURE_NAMES order."""
@@ -85,6 +86,7 @@ class TemporalIntentFeatures:
             "window_span_ms": round(self.window_span_ms, 2),
             "sample_count": int(self.sample_count),
             "is_valid": bool(self.is_valid),
+            "pinch_distance": round(self.pinch_distance, 4),
         }
 
 
@@ -332,5 +334,6 @@ class TemporalIntentFeatureExtractor:
             sample_count=n,
             is_valid=True,
             instantaneous_speed_px_s=float(inst_speed),
+            pinch_distance=float(pinch_distance),
         )
         return self._last_features

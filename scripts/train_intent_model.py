@@ -31,7 +31,8 @@ logger = get_logger("train_intent_model")
 
 def _extract_session_dataset(
     session_path: Path,
-) -> Tuple[np.ndarray, List[str], List[str]]:
+    return_pinch_distances: bool = False,
+) -> Tuple[np.ndarray, List[str], List[str]] | Tuple[np.ndarray, List[str], List[str], np.ndarray]:
     """Extract 7-D temporal feature vectors, human_task_protocol labels, and rule-classifier predictions."""
     _, frames, _ = SessionRecorder.load_jsonl(session_path)
     extractor = TemporalIntentFeatureExtractor()
@@ -40,6 +41,7 @@ def _extract_session_dataset(
     X_rows: List[np.ndarray] = []
     y_true: List[str] = []
     y_rule: List[str] = []
+    p_dists: List[float] = []
 
     for fr in frames:
         has_hand = bool(fr.get("has_tracking", False))
@@ -87,10 +89,18 @@ def _extract_session_dataset(
                 X_rows.append(NumpyLogisticIntentClassifier.features_to_vector(feats))
                 y_true.append(str(lbl))
                 y_rule.append(rule_dec.state.value)
+                p_dists.append(p_dist)
 
     if not X_rows:
-        return np.zeros((0, 7), dtype=np.float64), [], []
-    return np.vstack(X_rows), y_true, y_rule
+        empty_mat = np.zeros((0, 7), dtype=np.float64)
+        if return_pinch_distances:
+            return empty_mat, [], [], np.zeros((0,), dtype=np.float64)
+        return empty_mat, [], []
+
+    X_mat = np.vstack(X_rows)
+    if return_pinch_distances:
+        return X_mat, y_true, y_rule, np.asarray(p_dists, dtype=np.float64)
+    return X_mat, y_true, y_rule
 
 
 def run_gated_training_pipeline(
