@@ -187,14 +187,31 @@ def evaluate_confirmation_session(
     learned_macro = learned_results["macro_f1"]
     rule_macro = rule_results["macro_f1"]
     outperforms = bool(learned_macro > rule_macro)
+    safety_pass = bool(learned_false_gt_rate <= 0.10)
+    verdict_pass = outperforms and safety_pass
+
+    verdict_reasons: List[str] = []
+    if outperforms:
+        verdict_reasons.append(
+            f"Learned Macro-F1 ({learned_macro:.4f}) strictly exceeded Rule-Based Macro-F1 ({rule_macro:.4f})."
+        )
+    else:
+        verdict_reasons.append(
+            f"Learned Macro-F1 ({learned_macro:.4f}) did not exceed Rule-Based Macro-F1 ({rule_macro:.4f})."
+        )
+
+    if safety_pass:
+        verdict_reasons.append(
+            f"Learned false transition rate on MOVING ({learned_false_gt_rate:.2%}) satisfies <= 10.0% ceiling."
+        )
+    else:
+        verdict_reasons.append(
+            f"Learned false transition rate on MOVING ({learned_false_gt_rate:.2%}) exceeds 10.0% ceiling."
+        )
 
     return {
-        "status": "PASS" if outperforms else "BLOCKED",
-        "verdict_reason": (
-            f"Learned Macro-F1 ({learned_macro:.4f}) strictly exceeded Rule-Based Macro-F1 ({rule_macro:.4f}) on independent confirmation session."
-            if outperforms else
-            f"Learned Macro-F1 ({learned_macro:.4f}) did not exceed Rule-Based Macro-F1 ({rule_macro:.4f})."
-        ),
+        "status": "PASS" if verdict_pass else "BLOCKED",
+        "verdict_reason": " ".join(verdict_reasons),
         "session_path": str(session_path),
         "model_path": str(model_path),
         "model_sha256": observed_sha256,

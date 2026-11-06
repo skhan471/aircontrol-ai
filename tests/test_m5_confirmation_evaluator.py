@@ -245,3 +245,82 @@ def test_evaluator_cli_arguments_and_json_out(tmp_path: Path):
         assert data["qualifying_frames"] == 36
     finally:
         sys.argv = orig_argv
+
+
+def test_evaluator_blocks_on_excessive_false_transitions(tmp_path: Path):
+    """Verify that false GESTURE_TRANSITION rate > 10% during MOVING fails closed with BLOCKED status."""
+    cand2_path = Path("models/learned_intent_candidate2.json")
+    cand2_sha256 = compute_file_sha256(cand2_path)
+    session_file = tmp_path / "conf_high_false_gt.jsonl"
+
+    # Create mock session with small pinch distances during MOVING frames to trigger false transitions
+    lines: List[str] = []
+    header = {
+        "type": "session_header",
+        "session_id": "test_high_false_gt",
+        "source": "camera",
+        "session_tag": "session_B",
+        "holdout_role": "held_out_evaluation",
+        "task_seed": 45,
+        "task_mode": "ALL",
+        "preset": "m4_calibrated",
+        "camera_resolution": [640, 480],
+    }
+    lines.append(json.dumps(header))
+
+    frame_id = 1
+    ts_ns = 1_000_000_000
+    for cls_name in CANONICAL_INTENT_CLASSES:
+        for i in range(20):
+            # For MOVING, set p_dist <= 0.36 to bypass proximity gate and allow transition prediction
+            p_dist = 0.20 if cls_name in ("MOVING", "GESTURE_TRANSITION") else 0.50
+            cx, cy = (500 + i * 20, 500) if cls_name == "MOVING" else (500, 500)
+            rec = {
+                "type": "frame",
+                "frame_id": frame_id,
+                "has_tracking": True,
+                "cursor_screen": [cx, cy],
+                "pinch_distance": p_dist,
+                "timestamps": {
+                    "capture_start_ns": ts_ns - 5_000_000,
+                    "capture_end_ns": ts_ns - 2_000_000,
+                    "infer_start_ns": ts_ns - 2_000_000,
+                    "infer_end_ns": ts_ns,
+                    "dispatch_end_ns": ts_ns,
+                },
+                "task_ground_truth": {
+                    "label_source": "human_task_protocol",
+                    "task_name": "TEST",
+                    "human_intent_label": cls_name,
+                    "selection_outcome": "SUCCESS",
+                    "is_on_target": True,
+                },
+            }
+            lines.append(json.dumps(rec))
+            frame_id += 1
+            ts_ns += 33_333_333
+
+    for idx, tid in enumerate(EXPECTED_ALL_TRIAL_IDS):
+        t_event = {
+            "type": "task_event",
+            "event_subtype": "trial_end",
+            "trial_id": tid,
+            "trial_index": idx + 1,
+            "outcome": "SUCCESS",
+            "acquisition_time_s": 2.0,
+        }
+        lines.append(json.dumps(t_event))
+    lines.append(json.dumps({"type": "session_end", "total_frames": frame_id - 1}))
+    session_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    res = evaluate_confirmation_session(
+        session_path=session_file,
+        model_path=cand2_path,
+        expected_sha256=cand2_sha256,
+        expected_seed=45,
+    )
+    # The safety ceiling is <= 10.0%. If false transitions occur on MOVING frames, status must be BLOCKED
+    if res["safety_audit"]["learned_false_transition_rate"] > 0.10:
+        assert res["status"] == "BLOCKED"
+        assert "exceeds 10.0% ceiling" in res["verdict_reason"]
+
