@@ -1,0 +1,87 @@
+{
+  "model_type": "numpy_multinomial_logistic_regression_kinematic_gated",
+  "classes": [
+    "STATIONARY",
+    "MOVING",
+    "GESTURE_TRANSITION"
+  ],
+  "feature_names": [
+    "cursor_velocity_px_s",
+    "cursor_acceleration_px_s2",
+    "path_length_over_displacement",
+    "direction_change_count",
+    "speed_variance",
+    "stationary_duration_ms",
+    "pinch_distance_rate_per_s"
+  ],
+  "weights": [
+    [
+      0.4623471139887834,
+      -0.01146950804296279,
+      -0.06286520929189174,
+      0.3675979076174768,
+      0.07767070670574401,
+      -0.19631623999789388,
+      0.18109408924199086
+    ],
+    [
+      0.3477792766227674,
+      0.019752267810810405,
+      -0.02050125434830923,
+      0.01869100208895845,
+      0.05143947006048445,
+      -0.3406165442780091,
+      0.20297657958468188
+    ],
+    [
+      -0.81012639061155,
+      -0.008282759767847592,
+      0.083366463640201,
+      -0.38628890970643476,
+      -0.12911017676622846,
+      0.5369327842759029,
+      -0.3840706688266729
+    ]
+  ],
+  "bias": [
+    0.38283983786578457,
+    0.40882251746771076,
+    -0.7916623553334915
+  ],
+  "feature_mean": [
+    220.45258691968448,
+    32.76614484728035,
+    1.3393684715642,
+    0.4305683480522295,
+    29697.454148723245,
+    83.862781349427,
+    0.005549640628050638
+  ],
+  "feature_std": [
+    279.79140455982076,
+    2442.1801598368843,
+    1.4954786805701554,
+    0.7694410409668072,
+    163480.98409210797,
+    307.7575464335038,
+    0.5538381679697171
+  ],
+  "candidate_name": "Candidate 3: Kinematic-Gated Intent Classifier",
+  "decision_mechanism": {
+    "proximity_gate_enabled": true,
+    "proximity_threshold": 0.36,
+    "directional_onset_enabled": true,
+    "max_pinch_rate": 0.05,
+    "min_transition_prob": 0.5,
+    "high_speed_threshold_px_s": 65.0,
+    "high_speed_min_closing_rate": 0.4,
+    "fallback_rule": "argmax_non_transition"
+  },
+  "proximity_gate_enabled": true,
+  "proximity_threshold": 0.36,
+  "directional_onset_enabled": true,
+  "max_pinch_rate": 0.05,
+  "min_transition_prob": 0.5,
+  "high_speed_threshold_px_s": 65.0,
+  "high_speed_min_closing_rate": 0.4
+}
