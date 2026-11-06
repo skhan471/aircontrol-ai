@@ -192,3 +192,56 @@ def test_evaluator_successful_execution_on_valid_session(tmp_path: Path):
     assert "macro_f1" in res["rule_based"]
     assert "safety_audit" in res
     assert res["safety_audit"]["total_moving_frames"] == 20
+
+
+def test_evaluator_supports_candidate2_and_custom_seed(tmp_path: Path):
+    """Verify evaluator evaluates Candidate 2 with custom seed (45) and proximity gate."""
+    cand2_path = Path("models/learned_intent_candidate2.json")
+    assert cand2_path.is_file(), "Candidate 2 model file must exist"
+    cand2_sha256 = compute_file_sha256(cand2_path)
+
+    session_file = tmp_path / "conf_seed45.jsonl"
+    _create_mock_confirmation_file(session_file, task_seed=45, samples_per_class=15)
+
+    res = evaluate_confirmation_session(
+        session_path=session_file,
+        model_path=cand2_path,
+        expected_sha256=cand2_sha256,
+        expected_seed=45,
+    )
+    assert res["status"] in ("PASS", "BLOCKED")
+    assert res["model_sha256"] == cand2_sha256
+    assert res["total_trials"] == 39
+    assert res["qualifying_frames"] == 45
+
+
+def test_evaluator_cli_arguments_and_json_out(tmp_path: Path):
+    """Verify that the evaluator CLI supports --model, --expected-sha256, --expected-seed, and --json-out."""
+    from scripts.evaluate_m5_confirmation import main as eval_main
+    import sys
+
+    session_file = tmp_path / "cli_conf_seed45.jsonl"
+    _create_mock_confirmation_file(session_file, task_seed=45, samples_per_class=12)
+    cand2_path = Path("models/learned_intent_candidate2.json")
+    cand2_sha256 = compute_file_sha256(cand2_path)
+    json_out_file = tmp_path / "output_summary.json"
+
+    test_args = [
+        "evaluate_m5_confirmation.py",
+        "--session", str(session_file),
+        "--model", str(cand2_path),
+        "--expected-sha256", cand2_sha256,
+        "--expected-seed", "45",
+        "--json-out", str(json_out_file),
+    ]
+    orig_argv = sys.argv
+    try:
+        sys.argv = test_args
+        ret = eval_main()
+        assert ret in (0, 2)
+        assert json_out_file.is_file()
+        data = json.loads(json_out_file.read_text(encoding="utf-8"))
+        assert data["model_sha256"] == cand2_sha256
+        assert data["qualifying_frames"] == 36
+    finally:
+        sys.argv = orig_argv

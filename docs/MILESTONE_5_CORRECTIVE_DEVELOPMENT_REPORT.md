@@ -70,10 +70,20 @@ Total Training Samples: 18,457
 ```
 
 ### Grouping & Isolation Methodology
-- Foundational baseline sessions 1–8 provide physical camera tracking across diverse presets, containing `STATIONARY` and `MOVING` samples.
-- The 39 completed trials in `session_physical_m5_train_A.jsonl` were partitioned into 5 disjoint validation folds grouped strictly by `trial_id`. No trial's frames ever spanned both training and validation folds.
-- Each fold contained balanced representation across all 5 trial phases (`HOLD_STILL`, `SLOW_TRACE`, `PINCH_ON_TARGET`, `DISTRACTORS`, `TARGET_ACQUISITION`).
-- In each fold, feature standardization (`mean`, `std`) was fitted strictly on that fold's training samples, guaranteeing 100% preprocessing isolation.
+- **Grouping Level:** Grouping was conducted strictly by **`trial_id` within Session 8 (`session_physical_m5_train_A.jsonl`)**, NOT by physical session.
+- **Session Overlap Per Fold:**
+  - Sessions 0–7 (`session_physical_m3_pinch_aware_A` through `m4_rule_intent_A`) were included in the training partition of all 5 folds to provide the foundational baseline tracking of `STATIONARY` and `MOVING` states.
+  - Session 8 (`session_physical_m5_train_A.jsonl`) was partitioned by trial across all 5 folds: in each fold, ~80% of trials were in the training set and ~20% were in the validation set.
+  - Consequently, there is **100% session-level overlap** between train and validation for Session 8.
+- **Session-Independence Clarification:** The reported cross-validation Macro-F1 of **0.5461 is trial-independent (out-of-trial within Session 8)**, but **is NOT session-independent**.
+- **Scientific Necessity for Trial Grouping:** Across all 9 physical training sessions, 180 out of 183 qualifying `GESTURE_TRANSITION` frames (98.4%) reside in Session 8. A pure leave-one-session-out split holding out Session 8 leaves only 3 transition samples in the training set (from Session 4), which violates the data-readiness prerequisite of $\ge 10$ samples per canonical class and renders multinomial logistic regression training ill-conditioned.
+- **Exact Group Identifiers (5 Folds across 39 Trials of Session 8):**
+  - **Fold 0 (10 trials):** `HOLD_STILL_01`, `SLOW_TRACE_01`, `PINCH_ON_TARGET_01`, `PINCH_ON_TARGET_06`, `DISTRACTORS_01`, `TARGET_ACQ_01`, `TARGET_ACQ_06`, `TARGET_ACQ_11`, `TARGET_ACQ_16`, `TARGET_ACQ_21`
+  - **Fold 1 (8 trials):** `HOLD_STILL_02`, `PINCH_ON_TARGET_02`, `PINCH_ON_TARGET_07`, `TARGET_ACQ_02`, `TARGET_ACQ_07`, `TARGET_ACQ_12`, `TARGET_ACQ_17`, `TARGET_ACQ_22`
+  - **Fold 2 (8 trials):** `HOLD_STILL_03`, `PINCH_ON_TARGET_03`, `PINCH_ON_TARGET_08`, `TARGET_ACQ_03`, `TARGET_ACQ_08`, `TARGET_ACQ_13`, `TARGET_ACQ_18`, `TARGET_ACQ_23`
+  - **Fold 3 (7 trials):** `PINCH_ON_TARGET_04`, `PINCH_ON_TARGET_09`, `TARGET_ACQ_04`, `TARGET_ACQ_09`, `TARGET_ACQ_14`, `TARGET_ACQ_19`, `TARGET_ACQ_24`
+  - **Fold 4 (6 trials):** `PINCH_ON_TARGET_05`, `PINCH_ON_TARGET_10`, `TARGET_ACQ_05`, `TARGET_ACQ_10`, `TARGET_ACQ_15`, `TARGET_ACQ_20`
+- **Preprocessing Isolation:** In each fold, feature standardization (`mean`, `std`) was fitted strictly on that fold's training samples, guaranteeing 100% preprocessing isolation.
 
 ---
 
@@ -122,8 +132,10 @@ To verify that Candidate 2's improvement generalizes beyond the cross-validation
 
 ### Down-Selected Winner: Candidate 2
 - **Architecture:** Pure NumPy multinomial logistic regression over 7 temporal features paired with a state-aware proximity decision mechanism (`pinch_distance <= 0.36`).
-- **Macro-F1 Superiority:** Achieves **0.5461** on cross-validation (+0.1534 over Rule Baseline, +0.1014 over Candidate 0).
-- **False Transition Suppression:** Reduces false transitions during `MOVING` by **58.5%** on cross-validation and **65.5%** on diagnostic data.
+- **Macro-F1 Superiority:** Achieves **0.5461** out-of-trial Macro-F1 on Session 8 (+0.1534 over Rule Baseline, +0.1014 over Candidate 0).
+- **False Transition Suppression Reconciliation:**
+  - Candidate 2 reduces false transitions during `MOVING` by **58.5%** compared to Candidate 0 (down from 236 to 98 / 1,279).
+  - *Safety Baseline Acknowledgment:* Candidate 2's false transition rate on development data is **98 / 1,279 (7.7%)**, compared to **85 / 1,279 (6.65%)** for the rule-based baseline. Candidate 2 greatly improves over Candidate 0, but does **NOT** outperform the rule-based baseline on this development safety metric. Both satisfy the $\le 10.0\%$ safety threshold.
 - **Inference Latency:** Benchmarked at **`0.04136 ms`** across 5,000 warm iterations, well under the $0.20$ ms budget.
 - **Dependency Invariant:** 100% pure NumPy runtime with zero scikit-learn or external ML dependencies.
 
