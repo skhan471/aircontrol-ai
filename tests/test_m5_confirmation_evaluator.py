@@ -215,6 +215,28 @@ def test_evaluator_supports_candidate2_and_custom_seed(tmp_path: Path):
     assert res["qualifying_frames"] == 45
 
 
+def test_evaluator_supports_candidate3_and_seed46(tmp_path: Path):
+    """Verify evaluator evaluates Candidate 3 with seed 46 and kinematic-gated decision mechanism."""
+    cand3_path = Path("models/learned_intent_candidate3.json")
+    assert cand3_path.is_file(), "Candidate 3 model file must exist"
+    cand3_sha256 = compute_file_sha256(cand3_path)
+    assert cand3_sha256 == "90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60"
+
+    session_file = tmp_path / "conf_seed46.jsonl"
+    _create_mock_confirmation_file(session_file, task_seed=46, samples_per_class=15)
+
+    res = evaluate_confirmation_session(
+        session_path=session_file,
+        model_path=cand3_path,
+        expected_sha256=cand3_sha256,
+        expected_seed=46,
+    )
+    assert res["status"] in ("PASS", "BLOCKED")
+    assert res["model_sha256"] == cand3_sha256
+    assert res["total_trials"] == 39
+    assert res["qualifying_frames"] == 45
+
+
 def test_evaluator_cli_arguments_and_json_out(tmp_path: Path):
     """Verify that the evaluator CLI supports --model, --expected-sha256, --expected-seed, and --json-out."""
     from scripts.evaluate_m5_confirmation import main as eval_main
@@ -242,6 +264,38 @@ def test_evaluator_cli_arguments_and_json_out(tmp_path: Path):
         assert json_out_file.is_file()
         data = json.loads(json_out_file.read_text(encoding="utf-8"))
         assert data["model_sha256"] == cand2_sha256
+        assert data["qualifying_frames"] == 36
+    finally:
+        sys.argv = orig_argv
+
+
+def test_evaluator_cli_candidate3_and_seed46(tmp_path: Path):
+    """Verify that the evaluator CLI supports Candidate 3 with expected SHA256 and Seed 46."""
+    from scripts.evaluate_m5_confirmation import main as eval_main
+    import sys
+
+    session_file = tmp_path / "cli_conf_seed46.jsonl"
+    _create_mock_confirmation_file(session_file, task_seed=46, samples_per_class=12)
+    cand3_path = Path("models/learned_intent_candidate3.json")
+    cand3_sha256 = compute_file_sha256(cand3_path)
+    json_out_file = tmp_path / "output_summary_c3.json"
+
+    test_args = [
+        "evaluate_m5_confirmation.py",
+        "--session", str(session_file),
+        "--model", str(cand3_path),
+        "--expected-sha256", cand3_sha256,
+        "--expected-seed", "46",
+        "--json-out", str(json_out_file),
+    ]
+    orig_argv = sys.argv
+    try:
+        sys.argv = test_args
+        ret = eval_main()
+        assert ret in (0, 2)
+        assert json_out_file.is_file()
+        data = json.loads(json_out_file.read_text(encoding="utf-8"))
+        assert data["model_sha256"] == cand3_sha256
         assert data["qualifying_frames"] == 36
     finally:
         sys.argv = orig_argv
