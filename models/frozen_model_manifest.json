@@ -1,0 +1,96 @@
+{
+  "manifest_version": "1.0.0",
+  "milestone": "Milestone 5: Learned Intent Recognition Engine",
+  "status": "PASS — OFFLINE ACCEPTANCE",
+  "production_deployment_state": "DISABLED (config.intent.enabled = False)",
+  "accepted_model": {
+    "candidate_id": "Candidate 3",
+    "model_name": "Kinematic-Gated Intent Classifier",
+    "model_path": "models/learned_intent_candidate3.json",
+    "sha256": "90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60",
+    "classes": [
+      "STATIONARY",
+      "MOVING",
+      "GESTURE_TRANSITION"
+    ],
+    "feature_names": [
+      "cursor_velocity",
+      "cursor_acceleration",
+      "path_efficiency_ratio",
+      "direction_changes_count",
+      "speed_variance",
+      "continuous_stationary_duration_ms",
+      "pinch_distance_rate_of_change"
+    ],
+    "feature_count": 7,
+    "scaling_method": "StandardScaler (mean and std persisted in model JSON)",
+    "decision_mechanism": {
+      "type": "Kinematic-Gated Multinomial Logistic Regression",
+      "proximity_gate_enabled": true,
+      "proximity_threshold": 0.36,
+      "directional_onset_enabled": true,
+      "max_pinch_rate": 0.05,
+      "min_transition_prob": 0.50,
+      "high_speed_threshold_px_s": 65.0,
+      "high_speed_min_closing_rate": 0.40
+    },
+    "confirmation_evaluation": {
+      "session_path": "logs/session_physical_m5_confirmation_B_03_01.jsonl",
+      "task_seed": 46,
+      "session_tag": "session_B",
+      "holdout_role": "held_out_evaluation",
+      "total_completed_trials": 39,
+      "qualifying_frames": 2115,
+      "class_distribution": {
+        "STATIONARY": 771,
+        "MOVING": 1235,
+        "GESTURE_TRANSITION": 109
+      },
+      "performance": {
+        "learned_macro_f1": 0.4479,
+        "rule_macro_f1": 0.4156,
+        "macro_f1_delta": 0.0323,
+        "outperforms_rule": true
+      },
+      "transit_safety": {
+        "total_moving_frames": 1235,
+        "learned_false_transition_count": 60,
+        "learned_false_transition_rate": 0.0486,
+        "rule_false_transition_count": 75,
+        "rule_false_transition_rate": 0.0607,
+        "safety_ceiling": 0.10,
+        "safety_pass": true
+      },
+      "inference_latency_ms": 0.023,
+      "latency_budget_ms": 0.20,
+      "verdict": "PASS"
+    }
+  },
+  "historical_diagnostic_candidates": [
+    {
+      "candidate_id": "Candidate 0",
+      "model_path": "models/learned_intent_logistic.json",
+      "sha256": "041a7eb96754ebe063e0c877ed07a17f08f80d96a162f4fc5fc1a3d860518db9",
+      "evaluation_session": "logs/session_physical_m5_confirmation_B.jsonl",
+      "task_seed": 44,
+      "learned_macro_f1": 0.3331,
+      "rule_macro_f1": 0.4497,
+      "status": "FAILED_PROSPECTIVE_CONFIRMATION",
+      "diagnostic_report": "docs/MILESTONE_5_PROSPECTIVE_CONFIRMATION_REPORT.md",
+      "notes": "Unconstrained raw logistic regression suffered from transition overfitting during moving strokes."
+    },
+    {
+      "candidate_id": "Candidate 2",
+      "model_path": "models/learned_intent_candidate2.json",
+      "sha256": "506a7d0bcd012e1f8e519970d44ae8e984229069e6019a4fb312345f55e46b99",
+      "evaluation_session": "logs/session_physical_m5_confirmation_B_02_01.jsonl",
+      "task_seed": 45,
+      "learned_macro_f1": 0.4633,
+      "rule_macro_f1": 0.3315,
+      "learned_moving_false_transition_rate": 0.1642,
+      "status": "FAILED_TRANSIT_SAFETY_GATE",
+      "diagnostic_report": "docs/MILESTONE_5_FINAL_ACCEPTANCE_REPORT.md",
+      "notes": "State-aware proximity gate eliminated open-finger false transitions but allowed distractor closed-finger false transitions (16.42% > 10.0% ceiling)."
+    }
+  ]
+}
