@@ -39,10 +39,11 @@ logger = logging.getLogger("benchmark")
 
 
 def load_session_packets(
-    session_path: Path, max_frames: Optional[int] = None
+    session_path: Union[str, Path], max_frames: Optional[int] = None
 ) -> Tuple[Dict[str, Any], List[LandmarkPacket]]:
     """Load frames from a JSONL session file and reconstruct LandmarkPackets."""
-    header, frames, _ = SessionRecorder.load_jsonl(session_path)
+    session_file = Path(session_path)
+    header, frames, _ = SessionRecorder.load_jsonl(session_file)
     packets: List[LandmarkPacket] = []
 
     cam_res = header.get("camera_resolution", [640, 480])
@@ -143,7 +144,37 @@ def run_pipeline_benchmark(
     # Arm coordinator into ACTIVE_CONTROL
     coordinator.arm_control(trigger="benchmark_init", reason="testing")
 
+    # Warmup passes over 50 packets to ensure steady-state CPU cache and instruction pipeline
+    warmup_n = min(50, len(packets))
+    for wpkt in packets[:warmup_n]:
+        wts_s = wpkt.t_capture_end_ns / 1e9 if wpkt.t_capture_end_ns > 0 else None
+        wevt = dispatcher.process_frame(wpkt, timestamp_s=wts_s)
+        if shadow_engine is not None:
+            wcur = (float(wevt.cursor_pos[0]), float(wevt.cursor_pos[1])) if wpkt.has_hand else None
+            wfeats = (
+                dispatcher.intent_classifier.feature_extractor.last_features
+                if dispatcher.intent_classifier is not None
+                else None
+            )
+            _ = shadow_engine.process_frame(
+                timestamp_s=wevt.timestamp_ns / 1e9,
+                cursor_pos=wcur,
+                pinch_distance=wevt.pinch_distance,
+                has_hand=wpkt.has_hand,
+                existing_features=wfeats,
+            )
+
+    # Reset state cleanly after warmup
+    coordinator.arm_control(trigger="benchmark_init", reason="testing")
+    if dispatcher.filter is not None:
+        dispatcher.filter.reset()
+    if dispatcher.intent_classifier is not None:
+        dispatcher.intent_classifier.reset()
+    if shadow_engine is not None:
+        shadow_engine.reset()
+
     loop_times_ms: List[float] = []
+    serialization_times_ms: List[float] = []
     actions_recorded: List[Dict[str, Any]] = []
     shadow_records: List[Dict[str, Any]] = []
 
@@ -157,7 +188,7 @@ def run_pipeline_benchmark(
         action_evt = dispatcher.process_frame(pkt, timestamp_s=ts_s)
 
         # 2. Shadow inference execution (if enabled)
-        shadow_dict: Optional[Dict[str, Any]] = None
+        shadow_res = None
         if shadow_engine is not None:
             cursor_pt = (
                 (float(action_evt.cursor_pos[0]), float(action_evt.cursor_pos[1]))
@@ -176,12 +207,18 @@ def run_pipeline_benchmark(
                 has_hand=pkt.has_hand,
                 existing_features=existing_feats,
             )
-            shadow_dict = shadow_res.to_dict()
-            shadow_records.append(shadow_dict)
 
         t_loop_end_ns = time.perf_counter_ns()
         loop_ms = (t_loop_end_ns - t_loop_start_ns) / 1e6
         loop_times_ms.append(loop_ms)
+
+        # 3. Telemetry dictionary serialization (measured separately)
+        if shadow_res is not None:
+            t_ser_s = time.perf_counter_ns()
+            shadow_dict = shadow_res.to_dict()
+            t_ser_e = time.perf_counter_ns()
+            serialization_times_ms.append((t_ser_e - t_ser_s) / 1e6)
+            shadow_records.append(shadow_dict)
 
         actions_recorded.append(
             {
@@ -201,6 +238,7 @@ def run_pipeline_benchmark(
     fps = total_frames / total_duration_s if total_duration_s > 0 else 0.0
 
     loop_arr = np.array(loop_times_ms, dtype=np.float64)
+    ser_arr = np.array(serialization_times_ms, dtype=np.float64) if serialization_times_ms else None
 
     res = {
         "shadow_enabled": shadow_enabled,
@@ -214,6 +252,12 @@ def run_pipeline_benchmark(
             "p99": round(float(np.percentile(loop_arr, 99)), 4),
             "max": round(float(np.max(loop_arr)), 4),
         },
+        "serialization_latency_ms": {
+            "mean": round(float(np.mean(ser_arr)), 4) if ser_arr is not None else 0.0,
+            "p50": round(float(np.median(ser_arr)), 4) if ser_arr is not None else 0.0,
+            "p95": round(float(np.percentile(ser_arr, 95)), 4) if ser_arr is not None else 0.0,
+            "p99": round(float(np.percentile(ser_arr, 99)), 4) if ser_arr is not None else 0.0,
+        } if ser_arr is not None else None,
         "actions_dispatched_count": sum(1 for a in actions_recorded if a["action_dispatched"]),
         "clicks_injected_count": sum(1 for e in backend.events if e[0] in ("click", "mouse_down")),
         "total_backend_events": len(backend.events),

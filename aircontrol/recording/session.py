@@ -42,10 +42,15 @@ def get_installed_versions() -> Dict[str, str]:
     return versions
 
 
-def generate_unique_session_path(logs_dir: Path) -> Path:
-    """Generate a collision-safe session file path: logs/session_YYYYmmdd_HHMMSS[_NN].jsonl."""
+def generate_unique_session_path(logs_dir: Path, tag: Optional[str] = None) -> Path:
+    """Generate a collision-safe session file path: logs/session_[tag_]YYYYmmdd_HHMMSS[_NN].jsonl."""
     logs_dir.mkdir(parents=True, exist_ok=True)
-    base_name = time.strftime("session_%Y%m%d_%H%M%S")
+    timestamp = time.strftime("%Y%m%d_%H%M%S")
+    if tag:
+        clean_tag = "".join(c if (c.isalnum() or c in ("-", "_")) else "_" for c in tag).strip("_")
+        base_name = f"session_{clean_tag}_{timestamp}" if clean_tag else f"session_{timestamp}"
+    else:
+        base_name = f"session_{timestamp}"
     target = logs_dir / f"{base_name}.jsonl"
 
     if not target.exists():
@@ -120,7 +125,7 @@ class SessionRecorder:
                 )
             self.session_file_path = target_path
         else:
-            self.session_file_path = generate_unique_session_path(self.logs_dir)
+            self.session_file_path = generate_unique_session_path(self.logs_dir, tag=self.session_tag)
         self.records: List[Dict[str, Any]] = []
         self._is_recording: bool = True
         self._dropped_write_records: int = 0

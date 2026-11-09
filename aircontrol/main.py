@@ -76,6 +76,12 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Path to learned intent model for shadow mode (default: models/learned_intent_candidate3.json)",
     )
+    parser.add_argument(
+        "--record",
+        action="store_true",
+        default=False,
+        help="Explicitly enable/confirm session recording to JSONL (recording is active by default)",
+    )
     return parser.parse_args()
 
 
@@ -146,6 +152,24 @@ def main() -> int:
         window.showMaximized()
     else:
         window.show()
+
+    # Graceful terminal termination (SIGINT / Ctrl+C) with telemetry flush
+    import signal
+    from PySide6.QtCore import QTimer
+
+    def sigint_handler(*_):
+        logger.info("Received interrupt signal (SIGINT). Initiating graceful shutdown...")
+        window.close()
+
+    try:
+        signal.signal(signal.SIGINT, sigint_handler)
+    except Exception as e:
+        logger.debug(f"Could not attach signal handler: {e}")
+
+    # Wake Python interpreter periodically so Ctrl+C signals are handled promptly
+    sig_timer = QTimer()
+    sig_timer.timeout.connect(lambda: None)
+    sig_timer.start(200)
 
     logger.info("AirControl AI application event loop running")
     return app.exec()

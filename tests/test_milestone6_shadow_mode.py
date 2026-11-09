@@ -476,3 +476,151 @@ class TestPipelineWorkerShadowIntegration:
         assert cfg.intent.shadow_mode is False
         assert cfg.intent.shadow_model_path == "models/learned_intent_candidate3.json"
         assert cfg.intent.shadow_expected_sha256 == ACCEPTED_CANDIDATE3_SHA256
+
+    def test_cli_record_flag_and_session_tag_generation(self, monkeypatch, tmp_path):
+        """Verify --record flag and --session-tag generate collision-safe filenames."""
+        from aircontrol.main import parse_args
+        from aircontrol.recording.session import generate_unique_session_path
+
+        test_args = [
+            "main.py",
+            "--shadow-intent",
+            "--record",
+            "--session-tag", "physical_m6_phase1_shadow_battery",
+        ]
+        monkeypatch.setattr("sys.argv", test_args)
+        parsed = parse_args()
+        assert parsed.shadow_intent is True
+        assert parsed.record is True
+        assert parsed.session_tag == "physical_m6_phase1_shadow_battery"
+
+        # Verify filename includes tag
+        p1 = generate_unique_session_path(tmp_path, tag=parsed.session_tag)
+        assert "physical_m6_phase1_shadow_battery" in p1.name
+        p1.touch()
+        # Verify collision resolution
+        p2 = generate_unique_session_path(tmp_path, tag=parsed.session_tag)
+        assert p2 != p1
+        assert "_01" in p2.name
+
+    def test_dual_population_latency_accounting(self):
+        """Verify get_latency_summary reconciles active frames vs all frames."""
+        engine = ShadowIntentEngine()
+        assert engine.is_active is True
+
+        # Run 5 active frames and 5 fallback frames
+        for i in range(5):
+            res_act = engine.process_frame(
+                timestamp_s=i * 0.033,
+                cursor_pos=(100.0 + i, 200.0 + i),
+                pinch_distance=0.50,
+                has_hand=True,
+            )
+            assert res_act.is_fallback is False
+
+        for i in range(5, 10):
+            res_fall = engine.process_frame(
+                timestamp_s=i * 0.033,
+                cursor_pos=None,
+                pinch_distance=0.50,
+                has_hand=False,
+            )
+            assert res_fall.is_fallback is True
+
+        summary = engine.get_latency_summary()
+        assert summary["processed_frames"] == 10
+        assert summary["fallback_frames"] == 5
+
+        # Active frames: classifier ran 5 times
+        assert summary["classifier_latency"]["count"] == 5
+        assert summary["total_overhead_active_frames"]["count"] == 5
+        assert summary["total_overhead_active_frames"]["mean_ms"] >= summary["classifier_latency"]["mean_ms"]
+
+        # All frames: total overhead ran 10 times, zero-imputed classifier ran 10 times
+        assert summary["total_overhead"]["count"] == 10
+        assert summary["classifier_latency_all_frames"]["count"] == 10
+        assert summary["total_overhead"]["mean_ms"] >= summary["classifier_latency_all_frames"]["mean_ms"]
+
+        # Reconciliation block
+        rec = summary["reconciliation"]
+        assert rec["active_frame_count"] == 5
+        assert rec["fallback_frame_count"] == 5
+        assert rec["total_frame_count"] == 10
+
+    def test_physical_session_evaluator_audit(self, tmp_path):
+        """Verify scripts/evaluate_m6_phase1_physical.py gate checks and reporting."""
+        from scripts.evaluate_m6_phase1_physical import evaluate_physical_session
+
+        session_file = tmp_path / "test_physical_session.jsonl"
+        with open(session_file, "w", encoding="utf-8") as f:
+            # Header with genuine camera provenance
+            header = {
+                "type": "session_header",
+                "schema_version": "3.0",
+                "source": "camera",
+                "camera_device_index": 0,
+                "camera_resolution": [640, 480],
+                "actual_fps": 30.0,
+                "actual_fourcc": "MJPG",
+                "session_tag": "physical_m6_phase1_shadow_battery",
+                "config": {
+                    "intent": {
+                        "enabled": False,
+                        "shadow_mode": True,
+                    }
+                },
+            }
+            f.write(json.dumps(header) + "\n")
+
+            # Write 20 valid frame records
+            for fid in range(1, 21):
+                rec = {
+                    "type": "frame",
+                    "frame_id": fid,
+                    "has_tracking": True,
+                    "timestamps": {
+                        "capture_end_ns": fid * 33_333_333,
+                    },
+                    "loop_ms": 0.25,
+                    "shadow_intent": {
+                        "schema_version": "1.0",
+                        "model_version": "Candidate3-KinematicGated",
+                        "model_sha256": ACCEPTED_CANDIDATE3_SHA256,
+                        "state": "MOVING",
+                        "raw_state": "MOVING",
+                        "kinematic_gate_passed": True,
+                        "dispatch_authority": 0.0,
+                        "is_fallback": False,
+                        "timing_ms": {
+                            "feature_ms": 0.001,
+                            "classifier_ms": 0.045,
+                            "total_overhead_ms": 0.050,
+                        },
+                    },
+                }
+                f.write(json.dumps(rec) + "\n")
+
+        # Evaluate with min_frames = 20 for unit test
+        rep = evaluate_physical_session(session_file, min_frames=20)
+        assert rep["verdict"] == "PASS"
+        assert rep["gates"]["gate_1_frame_count"]["passed"] is True
+        assert rep["gates"]["gate_2_provenance"]["passed"] is True
+        assert rep["gates"]["gate_3_dispatch_authority"]["passed"] is True
+        assert rep["gates"]["gate_4_model_integrity"]["passed"] is True
+        assert rep["gates"]["gate_5_safety_config"]["passed"] is True
+        assert rep["gates"]["gate_6_classifier_latency"]["passed"] is True
+        assert rep["gates"]["gate_7_drops_and_continuity"]["passed"] is True
+        assert rep["gates"]["gate_8_pipeline_errors"]["passed"] is True
+
+        # Now test failure on synthetic source
+        with open(session_file, "r+", encoding="utf-8") as f:
+            lines = f.readlines()
+            hdr = json.loads(lines[0])
+            hdr["source"] = "synthetic"
+            lines[0] = json.dumps(hdr) + "\n"
+            f.seek(0)
+            f.writelines(lines)
+
+        rep_synth = evaluate_physical_session(session_file, min_frames=20)
+        assert rep_synth["verdict"] == "BLOCKED"
+        assert rep_synth["gates"]["gate_2_provenance"]["passed"] is False

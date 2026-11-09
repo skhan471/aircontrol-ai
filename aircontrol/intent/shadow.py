@@ -123,8 +123,11 @@ class ShadowIntentEngine:
         # Rolling latency statistics (up to 10,000 frames)
         self._window_size = 10000
         self._classifier_latencies: Deque[float] = collections.deque(maxlen=self._window_size)
+        self._classifier_latencies_all: Deque[float] = collections.deque(maxlen=self._window_size)
         self._feature_latencies: Deque[float] = collections.deque(maxlen=self._window_size)
         self._overhead_latencies: Deque[float] = collections.deque(maxlen=self._window_size)
+        self._overhead_latencies_active: Deque[float] = collections.deque(maxlen=self._window_size)
+        self._overhead_latencies_fallback: Deque[float] = collections.deque(maxlen=self._window_size)
         self._processed_frames = 0
         self._fallback_count = 0
 
@@ -197,6 +200,12 @@ class ShadowIntentEngine:
         if not self.is_active or self.classifier is None:
             self._fallback_count += 1
             overhead_ms = (time.perf_counter_ns() - t_overhead_start_ns) / 1e6
+            self._overhead_latencies.append(overhead_ms)
+            self._overhead_latencies_fallback.append(overhead_ms)
+            self._classifier_latencies_all.append(0.0)
+            self._overhead_latencies_fallback.append(overhead_ms)
+            self._classifier_latencies_all.append(0.0)
+            self._feature_latencies.append(0.0)
             return ShadowIntentResult(
                 schema_version=SHADOW_TELEMETRY_SCHEMA_VERSION,
                 model_version=self.model_version,
@@ -242,6 +251,8 @@ class ShadowIntentEngine:
             self._fallback_count += 1
             overhead_ms = (time.perf_counter_ns() - t_overhead_start_ns) / 1e6
             self._overhead_latencies.append(overhead_ms)
+            self._overhead_latencies_fallback.append(overhead_ms)
+            self._classifier_latencies_all.append(0.0)
             return ShadowIntentResult(
                 schema_version=SHADOW_TELEMETRY_SCHEMA_VERSION,
                 model_version=self.model_version,
@@ -297,9 +308,11 @@ class ShadowIntentEngine:
         t_clf_end_ns = time.perf_counter_ns()
         classifier_ms = (t_clf_end_ns - t_clf_start_ns) / 1e6
         self._classifier_latencies.append(classifier_ms)
+        self._classifier_latencies_all.append(classifier_ms)
 
         total_overhead_ms = (time.perf_counter_ns() - t_overhead_start_ns) / 1e6
         self._overhead_latencies.append(total_overhead_ms)
+        self._overhead_latencies_active.append(total_overhead_ms)
 
         feat_dict = {
             "cursor_velocity_px_s": round(features.cursor_velocity_px_s, 2),
@@ -350,10 +363,34 @@ class ShadowIntentEngine:
                 "max_ms": round(float(np.max(arr)), 4),
             }
 
+        clf_active = calc_stats(self._classifier_latencies)
+        clf_all = calc_stats(self._classifier_latencies_all)
+        ovh_active = calc_stats(self._overhead_latencies_active)
+        ovh_fallback = calc_stats(self._overhead_latencies_fallback)
+        ovh_all = calc_stats(self._overhead_latencies)
+        feat_all = calc_stats(self._feature_latencies)
+
         return {
             "processed_frames": self._processed_frames,
             "fallback_frames": self._fallback_count,
-            "classifier_latency": calc_stats(self._classifier_latencies),
-            "feature_latency": calc_stats(self._feature_latencies),
-            "total_overhead": calc_stats(self._overhead_latencies),
+            "classifier_latency": clf_active,
+            "feature_latency": feat_all,
+            "total_overhead": ovh_all,
+            "classifier_latency_all_frames": clf_all,
+            "total_overhead_active_frames": ovh_active,
+            "total_overhead_fallback_frames": ovh_fallback,
+            "reconciliation": {
+                "active_frame_count": clf_active["count"],
+                "fallback_frame_count": ovh_fallback["count"],
+                "total_frame_count": ovh_all["count"],
+                "mean_classifier_active_ms": clf_active["mean_ms"],
+                "mean_overhead_active_ms": ovh_active["mean_ms"],
+                "mean_overhead_all_ms": ovh_all["mean_ms"],
+                "mean_classifier_all_ms": clf_all["mean_ms"],
+                "explanation": (
+                    "Classifier latency is measured only during active frames (when hand is tracked and features are valid). "
+                    "Total overhead across all frames includes fallback frames where classifier does not run (early exit ~0.015 ms), "
+                    "which lowers the all-frame mean below the active-frame classifier mean."
+                ),
+            },
         }
