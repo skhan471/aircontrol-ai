@@ -117,6 +117,16 @@ class IntentConfig(BaseModel):
     direction_change_angle_deg: float = Field(
         default=60.0, gt=0.0, le=180.0, description="Minimum turn angle in degrees to count as a direction change"
     )
+    shadow_mode: bool = Field(
+        default=False, description="Enable Candidate 3 learned intent in observation-only shadow mode (0% dispatch authority)"
+    )
+    shadow_model_path: str = Field(
+        default="models/learned_intent_candidate3.json", description="Path to Candidate 3 model JSON for shadow mode"
+    )
+    shadow_expected_sha256: str = Field(
+        default="90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60",
+        description="Expected SHA-256 digest for shadow model",
+    )
 
 
 class DwellConfig(BaseModel):

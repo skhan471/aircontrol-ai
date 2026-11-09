@@ -76,6 +76,10 @@ class PipelineWorker(QThread):
         preset_name: str = "m2_default",
         debug_mode: bool = False,
         task_runner: Optional[InteractionTaskRunner] = None,
+        shadow_mode: bool = False,
+        shadow_model_path: Optional[Path] = None,
+        shadow_expected_sha256: Optional[str] = None,
+        shadow_engine: Optional[Any] = None,
         parent: Optional[QObject] = None,
     ) -> None:
         super().__init__(parent)
@@ -87,6 +91,20 @@ class PipelineWorker(QThread):
         self.preset_name = preset_name
         self.debug_mode = debug_mode
         self.task_runner = task_runner
+        self.shadow_mode = shadow_mode
+        self.shadow_engine = None
+        if shadow_engine is not None:
+            self.shadow_engine = shadow_engine
+        elif self.shadow_mode:
+            from aircontrol.intent.shadow import (
+                ACCEPTED_CANDIDATE3_SHA256,
+                DEFAULT_SHADOW_MODEL_PATH,
+                ShadowIntentEngine,
+            )
+            self.shadow_engine = ShadowIntentEngine(
+                model_path=shadow_model_path or Path(DEFAULT_SHADOW_MODEL_PATH),
+                expected_sha256=shadow_expected_sha256 or ACCEPTED_CANDIDATE3_SHA256,
+            )
         self.latest_task_overlay: Optional[dict] = None
         self._running = True
 
@@ -186,6 +204,26 @@ class PipelineWorker(QThread):
                             task_overlay["render_in_viewport"] = True
                             task_overlay["rendered_by_window_layer"] = True
                         self.latest_task_overlay = task_overlay
+
+                    shadow_telemetry: Optional[Dict[str, Any]] = None
+                    if self.shadow_engine is not None and action_event is not None:
+                        cursor_pt = (
+                            (float(action_event.cursor_pos[0]), float(action_event.cursor_pos[1]))
+                            if landmark_packet.has_hand
+                            else None
+                        )
+                        existing_feats = None
+                        if self.dispatcher is not None and getattr(self.dispatcher, "intent_classifier", None) is not None:
+                            existing_feats = getattr(self.dispatcher.intent_classifier.feature_extractor, "last_features", None)
+                        shadow_res = self.shadow_engine.process_frame(
+                            timestamp_s=action_event.timestamp_ns / 1e9,
+                            cursor_pos=cursor_pt,
+                            pinch_distance=action_event.pinch_distance,
+                            has_hand=landmark_packet.has_hand,
+                            existing_features=existing_feats,
+                        )
+                        shadow_telemetry = shadow_res.to_dict()
+
                     t_loop_end_ns = time.perf_counter_ns()
                     loop_ms = (t_loop_end_ns - t_loop_start_ns) / 1_000_000.0
                     if self.recorder is not None:
@@ -194,6 +232,7 @@ class PipelineWorker(QThread):
                             action_event,
                             loop_ms=loop_ms,
                             task_info=task_info,
+                            shadow_intent=shadow_telemetry,
                         )
                 else:
                     # If dispatcher is not attached, maintain coordinator tracking state directly
@@ -266,7 +305,7 @@ class PipelineWorker(QThread):
                 logger.exception(f"Unhandled error in pipeline frame processing: {e}")
                 self.coordinator.handle_pipeline_exception(e)
                 if self.recorder is not None:
-                    self.recorder.record_error(str(e))
+                    self.recorder.record_error("pipeline_worker", str(e))
                 self.error_occurred.emit(str(e))
 
         logger.info("PipelineWorker thread terminated")
@@ -466,6 +505,8 @@ class MainWindow(QMainWindow):
             self.hotkey_listener = None
 
         # Start Pipeline Worker with active preset
+        shadow_path = getattr(self.config.intent, "shadow_model_path", None)
+        shadow_sha = getattr(self.config.intent, "shadow_expected_sha256", None)
         self.worker = PipelineWorker(
             frame_queue=self.frame_queue,
             detector=self.detector,
@@ -475,6 +516,9 @@ class MainWindow(QMainWindow):
             preset_name=self.config.preset,
             debug_mode=getattr(self, "debug_mode", False),
             task_runner=self.task_runner,
+            shadow_mode=getattr(self.config.intent, "shadow_mode", False),
+            shadow_model_path=Path(shadow_path) if shadow_path else None,
+            shadow_expected_sha256=shadow_sha,
         )
         self.worker.frame_ready.connect(self._on_frame_ready)
         self.worker.error_occurred.connect(self._on_pipeline_error)

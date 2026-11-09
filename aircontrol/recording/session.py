@@ -212,6 +212,7 @@ class SessionRecorder:
         action_event: ActionEvent,
         loop_ms: Optional[float] = None,
         task_info: Optional[Dict[str, Any]] = None,
+        shadow_intent: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Append a structured frame record containing landmarks, gestures, filter state, latencies, and actions."""
         hand = packet.primary_hand
@@ -315,6 +316,8 @@ class SessionRecorder:
         if task_info is not None:
             record["task_info"] = task_info
             record["task_ground_truth"] = task_info
+        if shadow_intent is not None:
+            record["shadow_intent"] = shadow_intent
 
         self._enqueue_record(record, immediate_flush=False)
 

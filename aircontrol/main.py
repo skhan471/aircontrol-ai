@@ -65,6 +65,17 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Optional staged full-screen validation stage for TARGET_ACQUISITION (STAGE_A=80px radius, STAGE_B=48px radius, STAGE_C=32px/16px radii)",
     )
+    parser.add_argument(
+        "--shadow-intent",
+        action="store_true",
+        help="Enable Candidate 3 learned intent in observation-only shadow mode (0%% dispatch authority)",
+    )
+    parser.add_argument(
+        "--shadow-model",
+        type=str,
+        default=None,
+        help="Path to learned intent model for shadow mode (default: models/learned_intent_candidate3.json)",
+    )
     return parser.parse_args()
 
 
@@ -101,6 +112,11 @@ def main() -> int:
         config.camera.exposure = args.exposure
     if args.fourcc:
         config.camera.fourcc = args.fourcc.strip().upper()
+
+    if args.shadow_intent:
+        config.intent.shadow_mode = True
+    if args.shadow_model:
+        config.intent.shadow_model_path = args.shadow_model
 
     config.camera.device_index = -1 if args.synthetic else args.camera
     config.camera.width = args.width
