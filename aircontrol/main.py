@@ -82,6 +82,18 @@ def parse_args() -> argparse.Namespace:
         default=False,
         help="Explicitly enable/confirm session recording to JSONL (recording is active by default)",
     )
+    parser.add_argument(
+        "--target-frames",
+        type=int,
+        default=None,
+        help="Target number of frames to process/record before completing (e.g. 100000 or 50000)",
+    )
+    parser.add_argument(
+        "--auto-stop",
+        action="store_true",
+        default=False,
+        help="Automatically stop and cleanly exit when target frames are reached",
+    )
     return parser.parse_args()
 
 
@@ -147,6 +159,8 @@ def main() -> int:
         multi_attempt=args.multi_attempt,
         calibration_file=Path(args.calibration_file) if args.calibration_file else None,
         validation_stage=args.target_stage,
+        target_frames=args.target_frames,
+        auto_stop=args.auto_stop,
     )
     if args.task_mode:
         window.showMaximized()

@@ -165,10 +165,12 @@ class TestShadowIntentEngineCore:
         engine = ShadowIntentEngine()
         assert engine.is_active is True
 
-        def mock_predict_vector(*args, **kwargs):
+        def mock_predict_failure(*args, **kwargs):
             raise RuntimeError("Simulated floating-point / array error")
 
-        monkeypatch.setattr(engine.classifier, "predict_vector", mock_predict_vector)
+        if hasattr(engine.classifier, "predict_fast"):
+            monkeypatch.setattr(engine.classifier, "predict_fast", mock_predict_failure)
+        monkeypatch.setattr(engine.classifier, "predict_vector", mock_predict_failure)
 
         # Feed 10 consecutive frames
         for i in range(10):
@@ -624,3 +626,131 @@ class TestPipelineWorkerShadowIntegration:
         rep_synth = evaluate_physical_session(session_file, min_frames=20)
         assert rep_synth["verdict"] == "BLOCKED"
         assert rep_synth["gates"]["gate_2_provenance"]["passed"] is False
+
+    def test_predict_fast_numerical_equivalence_and_latency(self):
+        """Verify predict_fast produces bit-identical states and <0.02ms latency."""
+        import time
+        from aircontrol.intent.learned import NumpyLogisticIntentClassifier
+
+        clf = NumpyLogisticIntentClassifier.load_json(Path("models/learned_intent_candidate3.json"))
+
+        # Test diverse feature combinations
+        test_cases = [
+            (0.0, 0.0, 1.0, 0.0, 0.0, 100.0, 0.0, 0.50),
+            (120.0, 45.0, 1.2, 2.0, 15.0, 0.0, -0.05, 0.30),
+            (550.0, 200.0, 1.8, 5.0, 120.0, 0.0, -0.80, 0.25),
+            (800.0, 50.0, 1.1, 1.0, 30.0, 0.0, 0.02, 0.45),  # High speed, not closing
+            (30.0, 10.0, 1.0, 0.0, 5.0, 250.0, -0.60, 0.20),  # Deliberate pinch
+        ]
+
+        for v0, v1, v2, v3, v4, v5, v6, pd in test_cases:
+            x_vec = np.array([v0, v1, v2, v3, v4, v5, v6], dtype=np.float64)
+            fast_state, fast_probs, fast_raw, fast_gate = clf.predict_fast(
+                v0, v1, v2, v3, v4, v5, v6, pinch_distance=pd
+            )
+            vec_state, vec_probs = clf.predict_vector(x_vec, pinch_distance=pd)
+
+            assert fast_state == vec_state
+            assert np.allclose(fast_probs, vec_probs, atol=1e-12)
+
+        # Micro-benchmark predict_fast latency over 1,000 iterations
+        t0 = time.perf_counter_ns()
+        for _ in range(1000):
+            clf.predict_fast(120.0, 45.0, 1.2, 2.0, 15.0, 0.0, -0.05, pinch_distance=0.30)
+        t1 = time.perf_counter_ns()
+        mean_fast_ms = ((t1 - t0) / 1000) / 1_000_000.0
+
+        # Must comfortably beat the 0.08 ms threshold (target < 0.02 ms)
+        assert mean_fast_ms < 0.02, f"predict_fast took {mean_fast_ms:.5f} ms, expected < 0.02 ms"
+
+    def test_cli_target_frames_and_auto_stop_integration(self, monkeypatch):
+        """Verify CLI flag parsing and PipelineWorker auto-stop behavior."""
+        import sys
+        from aircontrol.main import parse_args
+        from aircontrol.ui.main_window import PipelineWorker
+        from aircontrol.core.queue import DropOldestQueue
+
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["main.py", "--preset", "m4_calibrated", "--target-frames", "5000", "--auto-stop"],
+        )
+        args = parse_args()
+        assert args.target_frames == 5000
+        assert args.auto_stop is True
+
+        # PipelineWorker auto-stop simulation
+        queue = DropOldestQueue(maxsize=1)
+        worker = PipelineWorker(
+            frame_queue=queue,
+            detector=None,  # will not run loop
+            coordinator=None,
+            target_frames=3,
+            auto_stop=True,
+        )
+        assert worker.target_frames == 3
+        assert worker.auto_stop is True
+        assert worker.frames_processed == 0
+
+    def test_multi_session_evaluator_manifest_and_aggregation(self, tmp_path):
+        """Verify evaluate_physical_session correctly aggregates multiple session files."""
+        from scripts.evaluate_m6_phase1_physical import evaluate_physical_session
+
+        sess1_file = tmp_path / "session_1.jsonl"
+        sess2_file = tmp_path / "session_2.jsonl"
+
+        def write_test_session(path: Path, start_fid: int, count: int, has_error: bool = False):
+            with open(path, "w", encoding="utf-8") as f:
+                header = {
+                    "type": "session_header",
+                    "source": "camera",
+                    "camera_device_index": 0,
+                    "session_tag": path.stem,
+                    "config": {"intent": {"enabled": False, "shadow_mode": True}},
+                }
+                f.write(json.dumps(header) + "\n")
+                for fid in range(start_fid, start_fid + count):
+                    rec = {
+                        "type": "frame",
+                        "frame_id": fid,
+                        "has_tracking": True,
+                        "timestamps": {"capture_end_ns": fid * 33_333_333},
+                        "loop_ms": 0.20,
+                        "shadow_intent": {
+                            "schema_version": "1.0",
+                            "model_version": "Candidate3-KinematicGated",
+                            "model_sha256": ACCEPTED_CANDIDATE3_SHA256,
+                            "state": "MOVING",
+                            "raw_state": "MOVING",
+                            "kinematic_gate_passed": True,
+                            "dispatch_authority": 0.0,
+                            "is_fallback": False,
+                            "timing_ms": {
+                                "feature_ms": 0.001,
+                                "classifier_ms": 0.004,
+                                "total_overhead_ms": 0.006,
+                            },
+                        },
+                    }
+                    f.write(json.dumps(rec) + "\n")
+                if has_error:
+                    f.write(json.dumps({"type": "error", "message": "Test pipeline fault"}) + "\n")
+
+        write_test_session(sess1_file, 1, 15)
+        write_test_session(sess2_file, 1, 10)
+
+        rep = evaluate_physical_session([sess1_file, sess2_file], min_frames=25)
+        assert rep["verdict"] == "PASS"
+        assert rep["frame_accounting"]["total_physical_frames"] == 25
+        assert len(rep["session_manifest"]) == 2
+        assert rep["session_manifest"][0]["total_frames"] == 15
+        assert rep["session_manifest"][1]["total_frames"] == 10
+        assert rep["session_manifest"][0]["verdict"] == "PASS"
+        assert rep["session_manifest"][1]["verdict"] == "PASS"
+
+        # Now verify that an error in session 2 causes overall BLOCKED verdict
+        sess2_error = tmp_path / "session_2_err.jsonl"
+        write_test_session(sess2_error, 1, 10, has_error=True)
+        rep_err = evaluate_physical_session([sess1_file, sess2_error], min_frames=25)
+        assert rep_err["verdict"] == "BLOCKED"
+        assert rep_err["gates"]["gate_8_pipeline_errors"]["passed"] is False

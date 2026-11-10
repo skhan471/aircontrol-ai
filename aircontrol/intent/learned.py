@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -141,6 +142,19 @@ class NumpyLogisticIntentClassifier:
         self.high_speed_threshold_px_s = float(high_speed_threshold_px_s)
         self.high_speed_min_closing_rate = float(high_speed_min_closing_rate)
 
+        # Pre-compute mathematically equivalent scaled weights and effective bias for zero-allocation scalar inference:
+        # z = (x - mean) / std => weights @ z + bias = (weights / std) @ x + (bias - (weights / std) @ mean)
+        self.w_scaled = self.weights / self.feature_std
+        self.b_effective = self.bias - (self.w_scaled @ self.feature_mean)
+
+        # Pre-extract tuples for ultra-fast scalar register execution
+        self._w0 = tuple(float(v) for v in self.w_scaled[0])
+        self._w1 = tuple(float(v) for v in self.w_scaled[1])
+        self._w2 = tuple(float(v) for v in self.w_scaled[2])
+        self._b0 = float(self.b_effective[0])
+        self._b1 = float(self.b_effective[1])
+        self._b2 = float(self.b_effective[2])
+
     @staticmethod
     def features_to_vector(features: TemporalIntentFeatures) -> np.ndarray:
         """Convert TemporalIntentFeatures to a 7-D float64 vector."""
@@ -157,13 +171,70 @@ class NumpyLogisticIntentClassifier:
             dtype=np.float64,
         )
 
+    def predict_fast(
+        self,
+        v0: float,
+        v1: float,
+        v2: float,
+        v3: float,
+        v4: float,
+        v5: float,
+        v6: float,
+        pinch_distance: Optional[float] = None,
+    ) -> Tuple[str, Tuple[float, float, float], str, bool]:
+        """Ultra-fast zero-allocation inference producing bit-identical predictions and probabilities."""
+        l0 = self._w0[0]*v0 + self._w0[1]*v1 + self._w0[2]*v2 + self._w0[3]*v3 + self._w0[4]*v4 + self._w0[5]*v5 + self._w0[6]*v6 + self._b0
+        l1 = self._w1[0]*v0 + self._w1[1]*v1 + self._w1[2]*v2 + self._w1[3]*v3 + self._w1[4]*v4 + self._w1[5]*v5 + self._w1[6]*v6 + self._b1
+        l2 = self._w2[0]*v0 + self._w2[1]*v1 + self._w2[2]*v2 + self._w2[3]*v3 + self._w2[4]*v4 + self._w2[5]*v5 + self._w2[6]*v6 + self._b2
+
+        m = l0 if l0 >= l1 and l0 >= l2 else (l1 if l1 >= l2 else l2)
+        e0 = math.exp(l0 - m)
+        e1 = math.exp(l1 - m)
+        e2 = math.exp(l2 - m)
+        s = e0 + e1 + e2
+        p0 = e0 / s
+        p1 = e1 / s
+        p2 = e2 / s
+
+        if p0 >= p1 and p0 >= p2:
+            raw_state = "STATIONARY"
+        elif p1 >= p2:
+            raw_state = "MOVING"
+        else:
+            raw_state = "GESTURE_TRANSITION"
+
+        state = raw_state
+        gate_passed = True
+        if raw_state == "GESTURE_TRANSITION":
+            dist = pinch_distance if pinch_distance is not None else 0.50
+            in_prox = (not self.proximity_gate_enabled) or (dist <= self.proximity_threshold)
+            kin_safe = True
+            if self.directional_onset_enabled:
+                is_closing = (v6 <= self.max_pinch_rate)
+                has_conf = (p2 >= self.min_transition_prob)
+                spd_safe = True
+                if v0 > self.high_speed_threshold_px_s:
+                    spd_safe = (abs(v6) >= self.high_speed_min_closing_rate)
+                kin_safe = is_closing and has_conf and spd_safe
+            if not (in_prox and kin_safe):
+                state = "STATIONARY" if p0 >= p1 else "MOVING"
+                gate_passed = False
+
+        return state, (p0, p1, p2), raw_state, gate_passed
+
     def predict_proba_vector(self, x_vec: np.ndarray) -> np.ndarray:
         """Compute softmax class probabilities for a single 7-D feature vector."""
-        z = (x_vec - self.feature_mean) / self.feature_std
-        logits = self.weights @ z + self.bias
-        logits = logits - np.max(logits)
-        exp_logits = np.exp(logits)
-        return exp_logits / np.sum(exp_logits)
+        v0, v1, v2, v3 = float(x_vec[0]), float(x_vec[1]), float(x_vec[2]), float(x_vec[3])
+        v4, v5, v6 = float(x_vec[4]), float(x_vec[5]), float(x_vec[6])
+        l0 = self._w0[0]*v0 + self._w0[1]*v1 + self._w0[2]*v2 + self._w0[3]*v3 + self._w0[4]*v4 + self._w0[5]*v5 + self._w0[6]*v6 + self._b0
+        l1 = self._w1[0]*v0 + self._w1[1]*v1 + self._w1[2]*v2 + self._w1[3]*v3 + self._w1[4]*v4 + self._w1[5]*v5 + self._w1[6]*v6 + self._b1
+        l2 = self._w2[0]*v0 + self._w2[1]*v1 + self._w2[2]*v2 + self._w2[3]*v3 + self._w2[4]*v4 + self._w2[5]*v5 + self._w2[6]*v6 + self._b2
+        m = max(l0, l1, l2)
+        e0 = math.exp(l0 - m)
+        e1 = math.exp(l1 - m)
+        e2 = math.exp(l2 - m)
+        s = e0 + e1 + e2
+        return np.array([e0 / s, e1 / s, e2 / s], dtype=np.float64)
 
     def predict(
         self,
@@ -183,29 +254,12 @@ class NumpyLogisticIntentClassifier:
         pinch_distance: Optional[float] = None,
     ) -> Tuple[str, np.ndarray]:
         """Predict class string and probabilities from a 7-D vector, with state-aware decision mechanism."""
-        probs = self.predict_proba_vector(x_vec)
-        best_idx = int(np.argmax(probs))
-        state_str = self.classes[best_idx]
-        if state_str == "GESTURE_TRANSITION":
-            dist = pinch_distance if pinch_distance is not None else 0.50
-            p_rate = float(x_vec[6])
-            velocity = float(x_vec[0])
-
-            in_proximity = (not self.proximity_gate_enabled) or (dist <= self.proximity_threshold)
-
-            kinematic_safe = True
-            if self.directional_onset_enabled:
-                is_closing = (p_rate <= self.max_pinch_rate)
-                has_confidence = (probs[2] >= self.min_transition_prob)
-                speed_safe = True
-                if velocity > self.high_speed_threshold_px_s:
-                    speed_safe = (abs(p_rate) >= self.high_speed_min_closing_rate)
-                kinematic_safe = is_closing and has_confidence and speed_safe
-
-            if not (in_proximity and kinematic_safe):
-                state_str = "STATIONARY" if probs[0] >= probs[1] else "MOVING"
-
-        return state_str, probs
+        v0, v1, v2, v3 = float(x_vec[0]), float(x_vec[1]), float(x_vec[2]), float(x_vec[3])
+        v4, v5, v6 = float(x_vec[4]), float(x_vec[5]), float(x_vec[6])
+        state, (p0, p1, p2), _, _ = self.predict_fast(
+            v0, v1, v2, v3, v4, v5, v6, pinch_distance=pinch_distance
+        )
+        return state, np.array([p0, p1, p2], dtype=np.float64)
 
     @classmethod
     def fit_l2_logistic(

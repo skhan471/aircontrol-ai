@@ -270,38 +270,46 @@ class ShadowIntentEngine:
                 error=None if not has_hand else "invalid_features",
             )
 
-        # 4. Run pure-NumPy classifier evaluation
+        # 4. Run ultra-fast zero-allocation classifier evaluation
         t_clf_start_ns = time.perf_counter_ns()
         try:
-            self._x_vec_buf[0] = features.cursor_velocity_px_s
-            self._x_vec_buf[1] = features.cursor_acceleration_px_s2
-            self._x_vec_buf[2] = features.path_length_over_displacement
-            self._x_vec_buf[3] = float(features.direction_change_count)
-            self._x_vec_buf[4] = features.speed_variance
-            self._x_vec_buf[5] = features.stationary_duration_ms
-            self._x_vec_buf[6] = features.pinch_distance_rate_per_s
+            if hasattr(self.classifier, "predict_fast"):
+                state_str, probs_tup, raw_state_str, kinematic_gate_passed = self.classifier.predict_fast(
+                    features.cursor_velocity_px_s,
+                    features.cursor_acceleration_px_s2,
+                    features.path_length_over_displacement,
+                    float(features.direction_change_count),
+                    features.speed_variance,
+                    features.stationary_duration_ms,
+                    features.pinch_distance_rate_per_s,
+                    pinch_distance=pinch_distance,
+                )
+            else:
+                self._x_vec_buf[0] = features.cursor_velocity_px_s
+                self._x_vec_buf[1] = features.cursor_acceleration_px_s2
+                self._x_vec_buf[2] = features.path_length_over_displacement
+                self._x_vec_buf[3] = float(features.direction_change_count)
+                self._x_vec_buf[4] = features.speed_variance
+                self._x_vec_buf[5] = features.stationary_duration_ms
+                self._x_vec_buf[6] = features.pinch_distance_rate_per_s
 
-            # Evaluate with Candidate 3 kinematic decision gates
-            state_str, probs = self.classifier.predict_vector(
-                self._x_vec_buf, pinch_distance=pinch_distance
-            )
-            raw_idx = int(np.argmax(probs))
-            raw_state_str = self.classifier.classes[raw_idx]
-            kinematic_gate_passed = bool(
-                state_str == raw_state_str
-                or (raw_state_str != "GESTURE_TRANSITION")
-            )
-            prob_dict = {
-                cls_name: round(float(probs[i]), 4)
-                for i, cls_name in enumerate(self.classifier.classes)
-            }
+                state_str, probs = self.classifier.predict_vector(
+                    self._x_vec_buf, pinch_distance=pinch_distance
+                )
+                raw_idx = int(np.argmax(probs))
+                raw_state_str = self.classifier.classes[raw_idx]
+                kinematic_gate_passed = bool(
+                    state_str == raw_state_str
+                    or (raw_state_str != "GESTURE_TRANSITION")
+                )
+                probs_tup = (float(probs[0]), float(probs[1]), float(probs[2]))
             error_msg = None
         except Exception as exc:
             logger.warning("Classifier inference exception in shadow engine: %s", exc)
             state_str = "STATIONARY"
-            raw_state_str = None
+            probs_tup = (1.0, 0.0, 0.0)
+            raw_state_str = "STATIONARY"
             kinematic_gate_passed = False
-            prob_dict = {}
             error_msg = str(exc)
             self._fallback_count += 1
 
@@ -313,6 +321,12 @@ class ShadowIntentEngine:
         total_overhead_ms = (time.perf_counter_ns() - t_overhead_start_ns) / 1e6
         self._overhead_latencies.append(total_overhead_ms)
         self._overhead_latencies_active.append(total_overhead_ms)
+
+        prob_dict = {
+            "STATIONARY": round(probs_tup[0], 4),
+            "MOVING": round(probs_tup[1], 4),
+            "GESTURE_TRANSITION": round(probs_tup[2], 4),
+        }
 
         feat_dict = {
             "cursor_velocity_px_s": round(features.cursor_velocity_px_s, 2),

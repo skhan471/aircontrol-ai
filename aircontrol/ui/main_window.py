@@ -65,6 +65,7 @@ class PipelineWorker(QThread):
     # Signal emitted when a new frame and landmark telemetry are ready for display
     frame_ready = Signal(object, object, object, object)  # (annotated_bgr_image, LandmarkPacket, LatencyMetrics, ActionEvent)
     error_occurred = Signal(str)
+    target_reached = Signal(int)
 
     def __init__(
         self,
@@ -80,6 +81,8 @@ class PipelineWorker(QThread):
         shadow_model_path: Optional[Path] = None,
         shadow_expected_sha256: Optional[str] = None,
         shadow_engine: Optional[Any] = None,
+        target_frames: Optional[int] = None,
+        auto_stop: bool = False,
         parent: Optional[QObject] = None,
     ) -> None:
         super().__init__(parent)
@@ -92,6 +95,12 @@ class PipelineWorker(QThread):
         self.debug_mode = debug_mode
         self.task_runner = task_runner
         self.shadow_mode = shadow_mode
+        self.target_frames = target_frames
+        self.auto_stop = auto_stop
+        self._target_notified = False
+        self._start_monotonic = time.monotonic()
+        self._last_progress_log_time = time.monotonic()
+        self._last_progress_log_frame = 0
         self.shadow_engine = None
         if shadow_engine is not None:
             self.shadow_engine = shadow_engine
@@ -119,6 +128,11 @@ class PipelineWorker(QThread):
         self._frame_times: Deque[float] = collections.deque(maxlen=self._window_size)
         self._processed_count = 0
 
+    @property
+    def frames_processed(self) -> int:
+        """Total frames processed by this worker."""
+        return self._processed_count
+
     def stop(self) -> None:
         """Signal worker thread to stop."""
         self._running = False
@@ -141,6 +155,41 @@ class PipelineWorker(QThread):
                 now = t_loop_start_ns / 1e9
                 self._frame_times.append(now)
                 self._processed_count += 1
+
+                # Progress reporting and target frame tracking
+                now_mono = time.monotonic()
+                if self.target_frames is not None and self.target_frames > 0:
+                    if (self._processed_count - self._last_progress_log_frame >= 1000) or (now_mono - self._last_progress_log_time >= 5.0):
+                        pct = (self._processed_count / self.target_frames) * 100.0
+                        elapsed_s = max(0.001, now_mono - self._start_monotonic)
+                        rolling_fps = self._processed_count / elapsed_s
+                        rem_frames = max(0, self.target_frames - self._processed_count)
+                        rem_min = (rem_frames / rolling_fps) / 60.0 if rolling_fps > 0 else 0.0
+                        logger.info(
+                            f"[RECORDING PROGRESS] Frame {self._processed_count:,} / {self.target_frames:,} ({pct:.1f}%) | "
+                            f"Processed FPS: {rolling_fps:.1f} | Est. remaining: {rem_min:.1f} min"
+                        )
+                        self._last_progress_log_frame = self._processed_count
+                        self._last_progress_log_time = now_mono
+
+                    if self._processed_count >= self.target_frames and not self._target_notified:
+                        self._target_notified = True
+                        logger.info(
+                            f"[TARGET REACHED] Processed {self._processed_count:,} / {self.target_frames:,} frames. Complete!"
+                        )
+                        self.target_reached.emit(self._processed_count)
+                        if self.auto_stop:
+                            logger.info("[AUTO-STOP] Auto-stop triggered upon reaching target frames.")
+                            self._running = False
+                else:
+                    if (self._processed_count - self._last_progress_log_frame >= 1000) or (now_mono - self._last_progress_log_time >= 10.0):
+                        elapsed_s = max(0.001, now_mono - self._start_monotonic)
+                        rolling_fps = self._processed_count / elapsed_s
+                        logger.info(
+                            f"[RECORDING PROGRESS] Frame {self._processed_count:,} | Processed FPS: {rolling_fps:.1f}"
+                        )
+                        self._last_progress_log_frame = self._processed_count
+                        self._last_progress_log_time = now_mono
 
                 # 1. Run landmark detection
                 landmark_packet = self.detector.detect(frame_packet)
@@ -327,6 +376,8 @@ class MainWindow(QMainWindow):
         multi_attempt: bool = False,
         calibration_file: Optional[Path] = None,
         validation_stage: Optional[str] = None,
+        target_frames: Optional[int] = None,
+        auto_stop: bool = False,
     ) -> None:
         super().__init__()
         self.config = config or AppConfig()
@@ -337,6 +388,8 @@ class MainWindow(QMainWindow):
         self.multi_attempt = bool(multi_attempt)
         self.calibration_file = calibration_file
         self.validation_stage = validation_stage
+        self.target_frames = target_frames
+        self.auto_stop = bool(auto_stop)
         self.setWindowTitle(f"AirControl AI — Touchless Air-Mouse (Milestone 4: {self.config.preset})")
         self.resize(1100, 740)
         self.setMinimumSize(800, 560)
@@ -519,9 +572,13 @@ class MainWindow(QMainWindow):
             shadow_mode=getattr(self.config.intent, "shadow_mode", False),
             shadow_model_path=Path(shadow_path) if shadow_path else None,
             shadow_expected_sha256=shadow_sha,
+            target_frames=self.target_frames,
+            auto_stop=self.auto_stop,
         )
         self.worker.frame_ready.connect(self._on_frame_ready)
         self.worker.error_occurred.connect(self._on_pipeline_error)
+        if self.auto_stop:
+            self.worker.target_reached.connect(self._on_target_reached)
 
         # Start background threads
         self.capture_thread.start()
@@ -749,6 +806,13 @@ class MainWindow(QMainWindow):
         self.statusBar.setStyleSheet("background-color: #4a0000; color: #ff8888; font-weight: bold;")
         self.statusBar.showMessage("EMERGENCY STOP ENGAGED - All actions halted and mouse buttons released")
 
+    @Slot(int)
+    def _on_target_reached(self, count: int) -> None:
+        """Handle target frame count reached under auto-stop mode."""
+        logger.info(f"Target frames reached ({count:,}) with auto-stop enabled. Gracefully closing application...")
+        self.statusBar.showMessage(f"[TARGET REACHED] Processed {count:,} frames. Closing application...")
+        self.close()
+
     @Slot(str)
     def _on_pipeline_error(self, err_text: str) -> None:
         """Slot receiving unhandled errors from background pipeline worker."""
@@ -812,10 +876,15 @@ class MainWindow(QMainWindow):
             mode_str = "Simulated" if self.capture_thread.is_synthetic else f"Camera #{self.config.camera.device_index}"
             gesture_info = f"Gesture: {action_event.gesture_name}" if action_event else "Gesture: --"
             cursor_info = f"Cursor: {action_event.cursor_pos}" if action_event else ""
+            target_info = ""
+            if self.target_frames is not None and self.target_frames > 0:
+                pct = min(100.0, (metrics.frames_processed / self.target_frames) * 100.0)
+                target_info = f" | [RECORDING: {metrics.frames_processed:,} / {self.target_frames:,} ({pct:.1f}%) @ {metrics.fps:.1f} FPS]"
             self.statusBar.showMessage(
                 f"Mode: {mode_str} | {gesture_info} {cursor_info} | "
                 f"Software Latency: {packet.software_pipeline_latency_ms:.1f}ms (Infer: {packet.inference_latency_ms:.1f}ms) | "
                 f"Read Wait: {packet.capture_latency_ms:.1f}ms | Detector: {self.detector.backend_type.upper()}"
+                f"{target_info}"
             )
 
     def update_filter_params(
