@@ -139,7 +139,7 @@ def audit_single_session_file(
                 t_cap_e = ts_dict.get("capture_end_ns", rec.get("timestamp_ns", 0))
                 frame_timestamps_ns.append(t_cap_e)
 
-                loop_ms = rec.get("loop_ms")
+                loop_ms = rec.get("latency_ms", {}).get("loop_ms", rec.get("loop_ms"))
                 if loop_ms is not None:
                     loop_latencies_ms.append(float(loop_ms))
 
