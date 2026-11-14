@@ -21,6 +21,7 @@ class CameraConfig(BaseModel):
         default="MJPG", description="Preferred camera FOURCC format applied before resolution/FPS negotiation"
     )
     buffer_size: int = Field(default=1, ge=1, le=5, description="OpenCV internal buffer size")
+    queue_size: int = Field(default=2, ge=1, le=10, description="Pipeline frame queue size (drop-oldest jitter buffer)")
     exposure: Optional[float] = Field(default=None, description="Manual camera exposure setting (if supported)")
 
 

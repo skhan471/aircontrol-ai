@@ -44,6 +44,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--width", type=int, default=640, help="Camera capture width (default: 640)")
     parser.add_argument("--height", type=int, default=480, help="Camera capture height (default: 480)")
     parser.add_argument("--fps", type=int, default=30, help="Target framerate (default: 30)")
+    parser.add_argument("--queue-size", type=int, default=None, help="Pipeline frame queue size between camera capture and worker (default: 2)")
     parser.add_argument("--fourcc", type=str, default="MJPG", help="Preferred camera FOURCC codec (default: MJPG)")
     parser.add_argument(
         "--task-mode",
@@ -140,6 +141,8 @@ def main() -> int:
     config.camera.width = args.width
     config.camera.height = args.height
     config.camera.target_fps = args.fps
+    if args.queue_size is not None:
+        config.camera.queue_size = args.queue_size
 
     if args.mock_backend:
         import os

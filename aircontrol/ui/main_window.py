@@ -310,23 +310,31 @@ class PipelineWorker(QThread):
                     if time_span > 0:
                         fps = (len(self._frame_times) - 1) / time_span
 
-                metrics = LatencyMetrics(
-                    fps=fps,
-                    capture_median_ms=float(np.median(self._capture_latencies)) if self._capture_latencies else 0.0,
-                    capture_p95_ms=float(np.percentile(self._capture_latencies, 95)) if self._capture_latencies else 0.0,
-                    queue_wait_median_ms=float(np.median(self._queue_wait_latencies)) if self._queue_wait_latencies else 0.0,
-                    queue_wait_p95_ms=float(np.percentile(self._queue_wait_latencies, 95)) if self._queue_wait_latencies else 0.0,
-                    inference_median_ms=float(np.median(self._infer_latencies)) if self._infer_latencies else 0.0,
-                    inference_p95_ms=float(np.percentile(self._infer_latencies, 95)) if self._infer_latencies else 0.0,
-                    total_median_ms=float(np.median(self._total_latencies)) if self._total_latencies else 0.0,
-                    total_p95_ms=float(np.percentile(self._total_latencies, 95)) if self._total_latencies else 0.0,
-                    pipeline_median_ms=float(np.median(self._pipeline_latencies)) if self._pipeline_latencies else 0.0,
-                    pipeline_p95_ms=float(np.percentile(self._pipeline_latencies, 95)) if self._pipeline_latencies else 0.0,
-                    loop_median_ms=float(np.median(self._loop_latencies)) if self._loop_latencies else 0.0,
-                    loop_p95_ms=float(np.percentile(self._loop_latencies, 95)) if self._loop_latencies else 0.0,
-                    frames_processed=self._processed_count,
-                    frames_dropped=self.frame_queue.dropped_count,
-                )
+                # Update rolling percentiles every 5 frames to avoid heavy NumPy allocations on every frame
+                if self._processed_count % 5 == 0 or not hasattr(self, "_cached_metrics"):
+                    self._cached_metrics = LatencyMetrics(
+                        fps=fps,
+                        capture_median_ms=float(np.median(self._capture_latencies)) if self._capture_latencies else 0.0,
+                        capture_p95_ms=float(np.percentile(self._capture_latencies, 95)) if self._capture_latencies else 0.0,
+                        queue_wait_median_ms=float(np.median(self._queue_wait_latencies)) if self._queue_wait_latencies else 0.0,
+                        queue_wait_p95_ms=float(np.percentile(self._queue_wait_latencies, 95)) if self._queue_wait_latencies else 0.0,
+                        inference_median_ms=float(np.median(self._infer_latencies)) if self._infer_latencies else 0.0,
+                        inference_p95_ms=float(np.percentile(self._infer_latencies, 95)) if self._infer_latencies else 0.0,
+                        total_median_ms=float(np.median(self._total_latencies)) if self._total_latencies else 0.0,
+                        total_p95_ms=float(np.percentile(self._total_latencies, 95)) if self._total_latencies else 0.0,
+                        pipeline_median_ms=float(np.median(self._pipeline_latencies)) if self._pipeline_latencies else 0.0,
+                        pipeline_p95_ms=float(np.percentile(self._pipeline_latencies, 95)) if self._pipeline_latencies else 0.0,
+                        loop_median_ms=float(np.median(self._loop_latencies)) if self._loop_latencies else 0.0,
+                        loop_p95_ms=float(np.percentile(self._loop_latencies, 95)) if self._loop_latencies else 0.0,
+                        frames_processed=self._processed_count,
+                        frames_dropped=self.frame_queue.dropped_count,
+                    )
+                else:
+                    self._cached_metrics.fps = fps
+                    self._cached_metrics.frames_processed = self._processed_count
+                    self._cached_metrics.frames_dropped = self.frame_queue.dropped_count
+
+                metrics = self._cached_metrics
 
                 # 5. Render visualization overlay with 21 landmarks, active region, and gesture HUD
                 margin_x = self.dispatcher.mapper.active_margin_x if self.dispatcher else 0.15
@@ -398,7 +406,9 @@ class MainWindow(QMainWindow):
         self._camera_metadata_synced: bool = False
 
         # Core components
-        self.frame_queue: DropOldestQueue[FramePacket] = DropOldestQueue(maxsize=1)
+        self.frame_queue: DropOldestQueue[FramePacket] = DropOldestQueue(
+            maxsize=getattr(self.config.camera, "queue_size", 2)
+        )
 
         # Select backend: force MockActionBackend in tests or non-windows; WindowsActionBackend otherwise
         if action_backend is not None:

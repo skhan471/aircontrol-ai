@@ -754,3 +754,50 @@ class TestPipelineWorkerShadowIntegration:
         rep_err = evaluate_physical_session([sess1_file, sess2_error], min_frames=25)
         assert rep_err["verdict"] == "BLOCKED"
         assert rep_err["gates"]["gate_8_pipeline_errors"]["passed"] is False
+
+    def test_camera_queue_size_configuration_and_jitter_buffer(self):
+        """Verify CameraConfig.queue_size defaults to 2 and absorbs 1-frame jitter without drops."""
+        from aircontrol.core.config import AppConfig, CameraConfig
+        from aircontrol.core.queue import DropOldestQueue
+        from aircontrol.ui.main_window import MainWindow
+
+        # 1. Config defaults
+        cam_cfg = CameraConfig()
+        assert cam_cfg.queue_size == 2
+
+        # 2. Custom queue size bounds
+        cam_cfg3 = CameraConfig(queue_size=3)
+        assert cam_cfg3.queue_size == 3
+
+        # 3. Jitter burst absorption test (maxsize=1 vs maxsize=2)
+        q1 = DropOldestQueue(maxsize=1)
+        q2 = DropOldestQueue(maxsize=2)
+
+        # Producer pushes 2 frames in rapid succession while consumer is busy
+        q1.put("frame_1")
+        q1.put("frame_2")  # maxsize=1 drops frame_1
+        assert q1.dropped_count == 1
+        assert q1.get() == "frame_2"
+
+        q2.put("frame_1")
+        q2.put("frame_2")  # maxsize=2 buffers both frames
+        assert q2.dropped_count == 0
+        assert q2.get() == "frame_1"
+        assert q2.get() == "frame_2"
+
+        # 4. MainWindow integration
+        import os
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            os.environ["QT_QPA_PLATFORM"] = "offscreen"
+            app = QApplication([])
+        os.environ["AIRCONTROL_MOCK_BACKEND"] = "1"
+        app_cfg = AppConfig()
+        app_cfg.camera.device_index = -1  # Synthetic so no real camera is locked
+        app_cfg.camera.queue_size = 2
+        win = MainWindow(config=app_cfg)
+        try:
+            assert win.frame_queue.maxsize == 2
+        finally:
+            win.shutdown()
