@@ -13,7 +13,6 @@ Implements Sections F & G requirements:
 
 import argparse
 import json
-import os
 from pathlib import Path
 import platform
 import sys
@@ -42,7 +41,6 @@ from aircontrol.core.types import (
     LandmarkPoint,
 )
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent
-from aircontrol.recording.session import SessionRecorder
 from aircontrol.vision.camera import VideoCaptureThread
 from aircontrol.vision.detector import HandLandmarkDetector
 

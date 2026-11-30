@@ -11,21 +11,17 @@ Validates:
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 from pathlib import Path
 from typing import Tuple
 import pytest
 
 from aircontrol.evaluation.calibration import (
-    CalibrationPointSpec,
-    CalibrationResult,
     ReachabilityCalibrator,
 )
 from aircontrol.evaluation.tasks import (
     TASK_MODES,
     InteractionTaskRunner,
-    TaskTrialSpec,
 )
 
 
@@ -269,6 +265,10 @@ class TestPhysicalArtifactsImmutability:
         h = hashlib.sha256(p.read_bytes()).hexdigest()
         assert h == "0256e1e0ff2ebecc92be37658897f704950ba08b3eb5c69af13fc1a74997b8ed"
 
+    @pytest.mark.skipif(
+        not Path("logs/session_physical_m4_calibrated_A_run4.jsonl").is_file(),
+        reason="Git-ignored local M4 run4 pilot log not present in clean checkout",
+    )
     def test_run4_physical_pilot_sha256(self):
         p = Path("logs/session_physical_m4_calibrated_A_run4.jsonl")
         assert p.is_file()

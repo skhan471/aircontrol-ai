@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 import pytest
 
-from aircontrol.control.backend import MouseButton
 from aircontrol.control.windows import WindowsActionBackend, init_process_dpi_awareness
 
 

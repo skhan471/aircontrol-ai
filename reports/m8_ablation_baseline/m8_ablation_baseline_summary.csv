@@ -1,0 +1,7 @@
+config_id,short_name,preset,intent_mode,calibration_applied,total_units,total_frames,stationary_jitter_rms_px_mean,stationary_jitter_rms_px_median,jitter_energy_px_mean,path_efficiency_mean,pinch_onset_displacement_px_mean,physical_pinch_downs,dispatched_clicks,click_retention_pct,drag_frames,drag_interruptions,non_click_or_transit_false_clicks,veto_click_count,static_hover_remapped_count,os_mouse_down,os_mouse_up,os_release_all,os_held_buttons,os_unauthorized_mouse_down,replay_wall_ms_per_frame,classifier_ms_mean,arbiter_overhead_ms_mean
+C1,Raw Baseline,baseline_raw,rule,False,155,22522,69.8344,3.8521,29.0795,0.3651,105.1767,207,207,100.0,601,0,48,0,0,222,215,37,0,0,0.5413,,
+C2,Fixed Low-Pass,m3_fixed,rule,False,155,22522,56.7866,2.8987,8.1602,0.5352,28.3152,142,142,100.0,1104,0,27,0,0,140,131,37,0,0,0.6491,,
+C3,One Euro (Fixed),m3_one_euro,rule,False,155,22522,57.6312,2.4633,10.4646,0.5128,33.6188,142,142,100.0,1104,0,27,0,0,140,131,37,0,0,0.5802,,
+C4,Pinch-Aware M3,m3_pinch_aware,rule,False,155,22522,57.5809,2.4003,10.9806,0.5271,20.7153,142,142,100.0,1104,0,27,0,0,140,131,37,0,0,0.6046,,
+C5,Calibrated + Rule,m4_calibrated,rule,True,155,22522,60.063,2.5602,11.7223,0.5482,10.1685,255,255,100.0,1710,0,38,0,0,264,258,37,0,0,0.8627,,
+C6,Full Engine (Canary),m4_calibrated,learned_canary,True,155,22522,60.063,2.5602,11.7117,0.5482,9.8497,255,254,99.61,1710,0,38,1,1434,264,258,37,0,0,0.8824,0.0091,0.028

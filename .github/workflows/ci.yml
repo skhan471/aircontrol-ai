@@ -1,0 +1,68 @@
+name: AirControl AI CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-and-tests:
+    name: Lint, Type-Check, Guardrails & Headless Tests (Windows)
+    runs-on: windows-latest
+
+    env:
+      QT_QPA_PLATFORM: offscreen
+      AIRCONTROL_MOCK_BACKEND: "1"
+      PYTHONUTF8: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: pyproject.toml
+
+      - name: Install AirControl AI and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint with ruff
+        run: ruff check aircontrol tests scripts
+
+      - name: Static type check with mypy
+        run: mypy aircontrol
+
+      - name: Verify frozen Candidate 3 integrity and safe defaults
+        shell: pwsh
+        run: |
+          python -c "
+          import hashlib
+          from pathlib import Path
+          from aircontrol.core.config import AppConfig
+
+          cfg = AppConfig()
+          assert cfg.intent.enabled is False, f'Expected intent.enabled=False, got {cfg.intent.enabled}'
+          assert cfg.intent.mode == 'rule', f'Expected intent.mode=rule, got {cfg.intent.mode}'
+          assert cfg.intent.shadow_mode is False, f'Expected intent.shadow_mode=False, got {cfg.intent.shadow_mode}'
+
+          c3_path = Path('models/learned_intent_candidate3.json')
+          assert c3_path.is_file(), f'Missing frozen model: {c3_path}'
+          size = c3_path.stat().st_size
+          sha = hashlib.sha256(c3_path.read_bytes()).hexdigest()
+          expected_sha = '90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60'
+          assert size == 2193, f'Unexpected Candidate 3 byte size: {size}'
+          assert sha == expected_sha, f'Candidate 3 SHA-256 mismatch: {sha}'
+          print(f'GUARDRAILS_VERIFIED: defaults=(False, rule, False) candidate3=({size} B, {sha})')
+          "
+
+      - name: Run headless pytest suite
+        run: pytest -q

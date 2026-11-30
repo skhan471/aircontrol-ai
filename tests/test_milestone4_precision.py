@@ -13,15 +13,8 @@ Validates:
 
 from __future__ import annotations
 
-import math
-from pathlib import Path
-from typing import Tuple
-import numpy as np
-import pytest
 
 from aircontrol.control.backend import MouseButton
-from aircontrol.control.coordinator import ControlCoordinator
-from aircontrol.control.dispatcher import ActionDispatcher
 from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.control.mock import MockActionBackend
 from aircontrol.core.config import AppConfig
@@ -30,18 +23,13 @@ from aircontrol.core.types import (
     HandLandmarks,
     LANDMARK_NAMES,
     LandmarkPoint,
-    LandmarkPacket,
-    Point2D,
-    Point3D,
 )
-from aircontrol.gestures.pinch import PinchEvent
 from aircontrol.evaluation.tasks import (
     EXPECTED_ALL_TRIAL_IDS,
     InteractionTaskRunner,
     validate_session_trial_sequence,
 )
 from scripts.evaluate_ablation import create_pipeline_for_preset, make_synthetic_packet
-from scripts.evaluate_milestone4 import _screen_to_norm_anchor
 
 
 def _make_hand_at_norm_xy(nx: float, ny: float) -> HandLandmarks:
@@ -59,7 +47,6 @@ def _make_hand_at_norm_xy(nx: float, ny: float) -> HandLandmarks:
 
 def test_target_selection_hit_registers_success() -> None:
     """Verify that a click dispatched within target radius completes trial with SUCCESS."""
-    backend = MockActionBackend(screen_size=(1920, 1080))
     runner = InteractionTaskRunner(
         task_mode="PINCH_ON_TARGET",
         screen_size=(1920, 1080),

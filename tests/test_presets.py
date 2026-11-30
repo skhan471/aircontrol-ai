@@ -2,18 +2,12 @@
 
 from __future__ import annotations
 
-import pytest
 
-from aircontrol.control.backend import MouseButton
-from aircontrol.control.coordinator import ControlCoordinator
-from aircontrol.control.dispatcher import ActionDispatcher
 from aircontrol.control.mapping import CoordinateMapper
-from aircontrol.control.mock import MockActionBackend
 from aircontrol.core.config import AppConfig
 from aircontrol.core.types import (
     HandLandmarks,
     LANDMARK_NAMES,
-    LandmarkPacket,
     LandmarkPoint,
 )
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent

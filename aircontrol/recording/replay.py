@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import collections
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 import numpy as np
 
@@ -13,7 +14,7 @@ from aircontrol.control.dispatcher import ActionDispatcher, ActionEvent
 from aircontrol.control.filter import FixedLowPassFilter2D, OneEuroFilter2D
 from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.control.mock import MockActionBackend
-from aircontrol.core.config import AppConfig
+from aircontrol.core.config import AppConfig, PresetName
 from aircontrol.core.logger import get_logger
 from aircontrol.core.types import (
     ControlState,
@@ -26,6 +27,7 @@ from aircontrol.core.types import (
 from aircontrol.gestures.dwell import DwellDetector
 from aircontrol.gestures.pinch import PinchDetector
 from aircontrol.gestures.scroll import ScrollDetector
+from aircontrol.intent.arbiter import LearnedIntentArbiter
 from aircontrol.intent.classifier import RuleBasedIntentClassifier
 from aircontrol.recording.session import SessionRecorder
 
@@ -65,6 +67,9 @@ class ReplaySummary:
     is_cross_preset_ablation: bool = False
     intent_match_count: int = 0
     intent_match_rate: float = 1.0
+    os_event_counts: Dict[str, int] = field(default_factory=dict)
+    held_buttons_at_end: List[str] = field(default_factory=list)
+    unauthorized_mouse_down: int = 0
 
 
 class DeterministicReplayer:
@@ -84,7 +89,7 @@ class DeterministicReplayer:
         self._explicit_preset = preset
         self.config = config or AppConfig()
         if preset is not None:
-            self.config = self.config.apply_preset(preset)
+            self.config = self.config.apply_preset(cast(PresetName, preset))
 
     def _reconstruct_packet_from_record(
         self,
@@ -243,6 +248,13 @@ class DeterministicReplayer:
         if self.config.intent.enabled:
             intent_inst = RuleBasedIntentClassifier(config=self.config.intent)
 
+        arbiter_inst: Optional[LearnedIntentArbiter] = None
+        if getattr(self.config.intent, "mode", "rule") == "learned_canary":
+            arbiter_inst = LearnedIntentArbiter(
+                config=self.config.intent,
+                enforce_latency_guard=False,
+            )
+
         dwell_inst: Optional[DwellDetector] = None
         if self.config.dwell.enabled:
             dwell_inst = DwellDetector(config=self.config.dwell)
@@ -265,6 +277,7 @@ class DeterministicReplayer:
             pinch_lock_timeout_s=self.config.gesture.pinch_lock_timeout_s,
             pre_pinch_stabilization_max_speed_px_s=None if is_frozen_m3_preset else 700.0,
             pinch_precedence_over_scroll=not is_frozen_m3_preset,
+            learned_arbiter=arbiter_inst,
         )
 
         comparisons: List[ReplayComparison] = []
@@ -272,6 +285,7 @@ class DeterministicReplayer:
         cursor_matches = 0
         intent_matches = 0
         tracking_frames = 0
+        unauthorized_mouse_down = 0
 
         for frame_rec in frame_records:
             packet = self._reconstruct_packet_from_record(frame_rec, cam_w, cam_h)
@@ -303,7 +317,16 @@ class DeterministicReplayer:
                     coordinator.disarm_control(trigger=trig, reason=reason)
                 event_idx += 1
 
+            ev_before = len(backend.events)
             action_evt = dispatcher.process_frame(packet, timestamp_s=frame_ts_s)
+            new_evts = [e[0] for e in backend.events[ev_before:] if e[0] != "move"]
+            for ename in new_evts:
+                if ename == "mouse_down":
+                    is_auth_dwell = (action_evt.gesture_name == "DWELL_CLICK" and "click" in new_evts)
+                    if action_evt.control_state != ControlState.ACTIVE_CONTROL or (
+                        action_evt.pinch_event.name != "PINCH_DOWN" and not is_auth_dwell
+                    ):
+                        unauthorized_mouse_down += 1
 
             rec_gesture = frame_rec.get("gesture", "NONE")
             rec_cursor = tuple(frame_rec.get("cursor_screen", [0, 0]))
@@ -314,7 +337,20 @@ class DeterministicReplayer:
 
             g_match = (rec_gesture == rep_gesture)
             c_match = (rec_cursor == rep_cursor)
-            i_match = (rec_intent == rep_intent) if rec_intent is not None else True
+            rec_arb = frame_rec.get("intent_arbiter")
+            rep_arb = action_evt.intent_arbiter
+            arb_match = True
+            if (
+                rec_arb is not None
+                and rep_arb is not None
+                and not is_cross_preset
+                and not str(rec_arb.get("fallback_reason") or "").startswith("latency_anomaly")
+            ):
+                arb_match = (
+                    rec_arb.get("arbitration_decision") == rep_arb.get("arbitration_decision")
+                    and bool(rec_arb.get("veto_click", False)) == bool(rep_arb.get("veto_click", False))
+                )
+            i_match = ((rec_intent == rep_intent) if rec_intent is not None else True) and arb_match
 
             if g_match:
                 gesture_matches += 1
@@ -347,6 +383,12 @@ class DeterministicReplayer:
         # Deterministic match requires 100% agreement when running identical configuration
         is_deterministic = (g_rate == 1.0 and c_rate == 1.0 and i_rate == 1.0)
 
+        os_event_counts = {str(k): int(v) for k, v in collections.Counter(e[0] for e in backend.events).items()}
+        held_buttons = sorted(
+            b.value if hasattr(b, "value") else str(b)
+            for b in backend.held_buttons
+        )
+
         return ReplaySummary(
             session_id=session_id,
             total_frames=total,
@@ -362,4 +404,7 @@ class DeterministicReplayer:
             is_cross_preset_ablation=is_cross_preset,
             intent_match_count=intent_matches,
             intent_match_rate=i_rate,
+            os_event_counts=os_event_counts,
+            held_buttons_at_end=held_buttons,
+            unauthorized_mouse_down=unauthorized_mouse_down,
         )

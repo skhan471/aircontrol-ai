@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import List, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 import pytest
 
@@ -14,7 +14,6 @@ from aircontrol.intent.features import TemporalIntentFeatures
 from aircontrol.intent.learned import (
     CANONICAL_INTENT_CLASSES,
     NumpyLogisticIntentClassifier,
-    compute_macro_f1,
     verify_learned_intent_data_readiness,
 )
 from scripts.train_intent_model import run_gated_training_pipeline

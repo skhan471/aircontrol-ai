@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import enum
-from typing import Optional, Tuple
+from typing import Optional
 import numpy as np
 
 from aircontrol.core.types import HandLandmarks

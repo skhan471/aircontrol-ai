@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import threading
 import time
-from typing import Callable, List, Optional
+from typing import Any, Callable, List, Optional
 
 from aircontrol.control.backend import ActionBackend
 from aircontrol.core.logger import get_logger
@@ -160,6 +160,14 @@ class ControlCoordinator:
         """Register a callback invoked whenever a safety state transition occurs."""
         with self._lock:
             self._state_callbacks.append(callback)
+
+    def unregister_state_callback(self, callback: Callable[[StateTransitionEvent], None]) -> None:
+        """Unregister a previously registered state transition callback (idempotent)."""
+        with self._lock:
+            try:
+                self._state_callbacks.remove(callback)
+            except ValueError:
+                pass
 
     def _set_state(self, new_state: ControlState, trigger: str, reason: str = "") -> Optional[StateTransitionEvent]:
         with self._lock:

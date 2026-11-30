@@ -11,23 +11,20 @@ from __future__ import annotations
 
 import collections
 import hashlib
-import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Deque, Dict, Optional, Tuple
 import time
 
 import numpy as np
 
-from aircontrol.intent.classifier import IntentState
+from aircontrol.core.resources import resolve_resource_path
 from aircontrol.intent.features import (
-    FEATURE_NAMES,
     TemporalIntentFeatureExtractor,
     TemporalIntentFeatures,
 )
 from aircontrol.intent.learned import (
-    CANONICAL_INTENT_CLASSES,
     NumpyLogisticIntentClassifier,
 )
 
@@ -107,7 +104,7 @@ class ShadowIntentEngine:
         feature_extractor: Optional[TemporalIntentFeatureExtractor] = None,
         model_version: str = "Candidate3-KinematicGated",
     ) -> None:
-        self.model_path = Path(model_path)
+        self.model_path = resolve_resource_path(model_path)
         self.expected_sha256 = expected_sha256.strip().lower()
         self.model_version = model_version
         self.is_active = False

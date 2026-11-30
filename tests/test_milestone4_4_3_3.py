@@ -18,21 +18,15 @@ import hashlib
 import json
 from pathlib import Path
 from typing import Any, Tuple
-from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
 from aircontrol.core.config import AppConfig
 from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.evaluation.calibration import (
-    CALIBRATION_SCHEMA_VERSION,
-    CalibrationPointSpec,
-    CalibrationResult,
-    NINE_POINT_GRID,
     ReachabilityCalibrator,
     apply_calibration_to_mapper,
     validate_calibration_provenance,
-    validate_calibration_transforms,
 )
 from scripts.calibrate_reachability import run_live_calibration
 
@@ -238,6 +232,13 @@ class TestRuntimeMapperFailClosed:
 class TestEvaluationAttemptCountReconciliation:
     """Verify attempt counts evaluate accurately without bool coercion bug."""
 
+    @pytest.mark.skipif(
+        not (
+            Path("logs/session_physical_m4_calibrated_A.jsonl").is_file()
+            and Path("logs/session_physical_m4_calibrated_A_run2.jsonl").is_file()
+        ),
+        reason="Git-ignored local M4 physical pilot logs not present in clean checkout",
+    )
     def test_attempts_per_trial_reconciliation_zero_timeout(self):
         from scripts.evaluate_milestone4 import evaluate_human_task_jsonl_session
 
@@ -257,24 +258,40 @@ class TestEvaluationAttemptCountReconciliation:
 class TestArtifactImmutability:
     """Verify all physical recordings and calibration backups maintain exact SHA-256 hashes."""
 
+    @pytest.mark.skipif(
+        not Path("logs/session_physical_m4_calibrated_A_run2.jsonl").is_file(),
+        reason="Git-ignored local M4 run2 pilot log not present in clean checkout",
+    )
     def test_run2_physical_pilot_sha256(self):
         p = Path("logs/session_physical_m4_calibrated_A_run2.jsonl")
         assert p.is_file()
         h = hashlib.sha256(p.read_bytes()).hexdigest()
         assert h == "2ea27a00527d32c0531f07840db2bff63e1aeeaf43aa9d472db3d76f2a3a16a0"
 
+    @pytest.mark.skipif(
+        not Path("logs/session_physical_m4_calibrated_A.jsonl").is_file(),
+        reason="Git-ignored local M4 run1 pilot log not present in clean checkout",
+    )
     def test_run1_physical_pilot_sha256(self):
         p = Path("logs/session_physical_m4_calibrated_A.jsonl")
         assert p.is_file()
         h = hashlib.sha256(p.read_bytes()).hexdigest()
         assert h == "740b40afe2ce1eef30e2f693c6c1be1c040d915664b0a89d4f757feeae41b502"
 
+    @pytest.mark.skipif(
+        not Path("logs/calibrations/reachability_calibration_m4_calibrated_failed_0of9.json").is_file(),
+        reason="Git-ignored local failed calibration backup not present in clean checkout",
+    )
     def test_preserved_failed_0of9_calibration_sha256(self):
         p = Path("logs/calibrations/reachability_calibration_m4_calibrated_failed_0of9.json")
         assert p.is_file()
         h = hashlib.sha256(p.read_bytes()).hexdigest()
         assert h == "0fbaee1c16671bc17111cc210fe0e50c4ce47d290a0e4eb025caa3b48a9678d3"
 
+    @pytest.mark.skipif(
+        not Path("logs/backups/m4_4_3_2/reachability_calibration_m4_calibrated.json").is_file(),
+        reason="Git-ignored local 7/9 calibration backup not present in clean checkout",
+    )
     def test_preserved_7of9_calibration_sha256(self):
         p = Path("logs/backups/m4_4_3_2/reachability_calibration_m4_calibrated.json")
         assert p.is_file()

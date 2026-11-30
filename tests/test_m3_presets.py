@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import pytest
 
 from aircontrol.control.coordinator import ControlCoordinator
 from aircontrol.control.dispatcher import ActionDispatcher
-from aircontrol.control.filter import FixedLowPassFilter2D, OneEuroFilter2D
+from aircontrol.control.filter import OneEuroFilter2D
 from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.control.mock import MockActionBackend
 from aircontrol.core.config import AppConfig

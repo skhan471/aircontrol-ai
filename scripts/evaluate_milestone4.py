@@ -38,7 +38,6 @@ if __package__ in (None, ""):
 from aircontrol.core.config import AppConfig
 from aircontrol.core.logger import configure_logging, get_logger
 from aircontrol.evaluation.tasks import (
-    EXPECTED_ALL_TRIAL_IDS,
     InteractionTaskRunner,
     validate_session_trial_sequence,
 )

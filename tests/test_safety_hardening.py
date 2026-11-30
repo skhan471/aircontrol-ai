@@ -4,13 +4,10 @@ emergency stop latching, structured transition events, and guaranteed button rel
 
 from __future__ import annotations
 
-import time
-import pytest
 
 from aircontrol.control.backend import MouseButton
 from aircontrol.control.coordinator import ControlCoordinator, StateTransitionEvent
 from aircontrol.control.dispatcher import ActionDispatcher
-from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.control.mock import MockActionBackend
 from aircontrol.core.types import (
     ControlState,
@@ -72,7 +69,7 @@ class TestTrackingGracePeriod:
         dispatcher = ActionDispatcher(backend=backend, coordinator=coord, pinch_detector=pinch)
 
         # 1. Establish pinch hold
-        evt = dispatcher.process_frame(closed_packet)
+        dispatcher.process_frame(closed_packet)
         assert backend.is_button_down(MouseButton.LEFT)
         assert coord.state == ControlState.ACTIVE_CONTROL
 

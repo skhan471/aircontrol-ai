@@ -1,10 +1,9 @@
 """Unit tests for PinchDetector hysteresis and ScrollDetector gesture tracking."""
 
 import pytest
-import numpy as np
 from aircontrol.core.types import HandLandmarks, LandmarkPoint, LANDMARK_NAMES
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent
-from aircontrol.gestures.scroll import ScrollDetector, ScrollDirection, ScrollEvent
+from aircontrol.gestures.scroll import ScrollDetector, ScrollDirection
 
 
 def create_hand_for_pinch(

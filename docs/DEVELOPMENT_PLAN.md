@@ -1,8 +1,25 @@
 # AirControl AI: Nine-Week Development Plan & Milestone Roadmap
 
-**Document Version:** 1.0.0  
-**Status:** Approved Master Roadmap  
+**Document Version:** 2.0.0 *(Updated 2026-11-30 — ALL 9 Milestones M1–M9 CLOSED; `v1.0.0-rc1` Ready)*  
+**Status:** Completed Nine-Week Master Roadmap — Release Candidate: **`v1.0.0-rc1`** *(Next: [`ROADMAP_V1_1.md`](ROADMAP_V1_1.md))*  
 **Primary Reference:** `docs/aircontrol_proposal.pdf` (Table III & Section VII)  
+
+---
+
+## 0. Current Execution Status (As of 2026-11-30)
+
+| Milestone | Scope | Status | Verification Artifact |
+| :--- | :--- | :---: | :--- |
+| **M1** | Threaded Vision Substrate & Telemetry | **CLOSED** | Unit tests & smoke checks PASS |
+| **M2** | Basic Air Mouse, OS `ActionBackend` & Safe Startup | **CLOSED** | Win32 backend & Global E-Stop (`Ctrl+Alt+Shift+Q`) verified |
+| **M3** | Deterministic Replay Harness, Fitts' Task Runner & Pinch-Aware Baseline | **CLOSED (FROZEN)** | Baselines `A` (`3,612/3,612`) & `B` (`4,324/4,324`) 100.0% strict replay |
+| **M4** | One Euro Filter, Dwell/Scroll FSM & User Reachability Calibration (`m4_calibrated`) | **CLOSED** | Calibration `run3.json` & M4 benchmarks PASS |
+| **M5** | Offline Learned Intent Training & Frozen Candidate 3 (`learned_intent_candidate3.json`) | **CLOSED (FROZEN)** | SHA-256 `90eff236...a60` offline acceptance PASS |
+| **M6 Phase 1** | Live Shadow-Mode Integration (`50,868` AC-unlocked physical frames) | **CLOSED (`ACCEPTED`)** | [`MILESTONE_6_PHASE_1_ACCEPTANCE.md`](MILESTONE_6_PHASE_1_ACCEPTANCE.md) (8/8 gates PASS) |
+| **M6 Phase 2** | Gated Canary Arbitration (`--intent-mode learned_canary`), Paired A/B & Live Dwell Closure | **CLOSED (`ACCEPTED WITH WAIVER`)** | [`MILESTONE_6_PHASE_2_ACCEPTANCE.md`](MILESTONE_6_PHASE_2_ACCEPTANCE.md) (`5/5` strict replays, `379/379` pytest) |
+| **M7** | Production PySide6 Desktop Application, Settings/Canary UX, Report Export & Windows Packaging | **CLOSED (`ACCEPTED`)** | [`MILESTONE_7_ACCEPTANCE.md`](MILESTONE_7_ACCEPTANCE.md) (`406/406` pytest, PyInstaller `6.22.3` `.exe` `3/3` smoke PASS) |
+| **M8** | Comprehensive 6-Configuration Ablation, Statistical Engine & Multi-Participant Protocol Pack | **CLOSED (`ACCEPTED — PROTOCOL & BASELINE ABLATION VERIFIED`)** | [`MILESTONE_8_ACCEPTANCE.md`](MILESTONE_8_ACCEPTANCE.md) (`419/419` pytest, `155` physical units `-90.6%` click offset, `6`-P cohort verified) |
+| **M9** | Release Packaging (`v1.0.0-rc1`), CI (`mypy`/`ruff`), User Guide, Demo Script & `v1.1` Roadmap | **CLOSED (`ACCEPTED — v1.0.0-rc1 RELEASE CANDIDATE READY`)** | [`MILESTONE_9_ACCEPTANCE.md`](MILESTONE_9_ACCEPTANCE.md) (`ruff` 0, `mypy` 0, `419/419` pytest, `.zip` SHA-256 manifest) |
 
 ---
 
@@ -104,7 +121,7 @@ gantt
 
 ---
 
-### Milestone 7: Production PySide6 Desktop Application (Week 7)
+### Milestone 7: Production PySide6 Desktop Application (Week 7) — *CLOSED (`ACCEPTED`)*
 * **Core Objective:** Deliver a polished, production-grade desktop interface with telemetry dashboard and configuration management.
 * **Deliverables:**
   * Modern PySide6 main window with custom styling and responsive layout.
@@ -117,32 +134,25 @@ gantt
 
 ---
 
-### Milestone 8: Comprehensive 6-Configuration Evaluation (Week 8)
+### Milestone 8: Comprehensive 6-Configuration Evaluation (Week 8) — *CLOSED (`ACCEPTED — PROTOCOL & BASELINE ABLATION VERIFIED`)*
 * **Core Objective:** Execute the formal research evaluation protocol comparing all six configurations across diverse environments.
 * **Deliverables:**
-  * Multi-participant evaluation (5–8 participants, 2 sessions on separate days).
-  * 3 lighting conditions: Bright daylight, Dim room, Backlit / High-contrast.
-  * 2 movement speeds: Slow deliberate pointing, Fast ballistic target acquisition.
-  * Six-configuration ablation ladder run on identical recordings:
-    1. Raw Baseline
-    2. EMA Filter
-    3. One Euro (Fixed)
-    4. One Euro (Per-User Tuned)
-    5. Tuned One Euro + Hysteresis FSM
-    6. Full Engine (Tuned One Euro + FSM + Pinch Latch + Logistic Intent)
-  * Statistical significance testing: paired Wilcoxon signed-rank tests, bootstrap 95% confidence intervals.
-* **Definition of Done:** Formal evaluation report generated; pre-registered targets validated and published.
+  * Multi-participant evaluation protocol & counterbalanced manifest generator (5–8 participants, 2 sessions on separate days; 3 lighting conditions × 2 movement speeds × counterbalanced live A/B arm order; zero-PII enforced).
+  * Six-configuration ablation ladder replayed deterministically on identical landmark streams (`C1` `baseline_raw` → `C2` `m3_fixed` → `C3` `m3_one_euro` → `C4` `m3_pinch_aware` → `C5` `m4_calibrated/rule` → `C6` `m4_calibrated/learned_canary`).
+  * Non-parametric statistical testing: paired Wilcoxon signed-rank tests, Holm-Bonferroni correction, seeded `10,000`-resample bootstrap 95% CIs, rank-biserial `r`, Cliff's `δ`, and 5-format exporters (`JSON`, `CSV`, `Markdown`, IEEE `booktabs` `LaTeX`, offline `HTML`).
+  * Multi-participant cohort aggregator (`cohort_m8.py`, `scripts/run_m8_cohort.py`) with participant-level primary statistics (anti-pseudo-replication) and stratified Lighting & Speed breakdowns.
+* **Definition of Done:** Verified via [`docs/MILESTONE_8_ACCEPTANCE.md`](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai/docs/MILESTONE_8_ACCEPTANCE.md) (`419/419` pytest green; `22,522`-frame / `155`-unit physical baseline ablation exported; synthetic `6`-participant multi-condition cohort verified; external human recruitment optional future phase).
 
 ---
 
-### Milestone 9: Release Packaging, Documentation & v1.1 Buffer (Week 9)
-* **Core Objective:** Final polish, documentation, demonstration assets, and v1.1 stretch features.
+### Milestone 9: Release Packaging, Documentation & v1.1 Buffer (Week 9) — *CLOSED (`ACCEPTED — v1.0.0-rc1 RELEASE CANDIDATE READY`)*
+* **Core Objective:** Final polish, documentation, demonstration assets, CI quality gates, and `v1.0.0-rc1` release candidate packaging.
 * **Deliverables:**
-  * User setup guide, operational documentation, and quick-start reference.
-  * Video demonstration exhibiting zero-jitter pointing, pinch clicking, and distractor rejection.
-  * Finalized code repository with CI/CD passing, mypy type verification, and ruff linting.
-  * v1.1 Stretch Feature Exploration: Presentation mode (slide forward/backward gestures, virtual pointer spotlight).
-* **Definition of Done:** Public release candidate tagged; complete documentation published; v1.1 roadmap drafted.
+  * User setup guide ([`USER_GUIDE.md`](USER_GUIDE.md)), operational quick-start ([`README.md`](../README.md)), and `90–120 s` video demonstration storyboard ([`DEMO_SCRIPT.md`](DEMO_SCRIPT.md)).
+  * Finalized code repository with GitHub Actions CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)), `mypy` (`0` errors across `50` files), and `ruff` (`0` errors across `aircontrol`, `tests`, `scripts`).
+  * `v1.0.0-rc1` (`1.0.0rc1`) Windows PyInstaller standalone `.zip` release archive, SHA-256 checksum manifest ([`reports/release_v1.0.0-rc1_manifest.json`](../reports/release_v1.0.0-rc1_manifest.json)), [`CHANGELOG.md`](../CHANGELOG.md), and [`RELEASE_NOTES_v1.0.0-rc1.md`](RELEASE_NOTES_v1.0.0-rc1.md).
+  * `v1.1` Stretch Feature Roadmap ([`ROADMAP_V1_1.md`](ROADMAP_V1_1.md)): opt-in Presentation Mode, external 5–8 participant cohort execution, Phase 3 promotion criteria, and signed installer / cross-platform roadmap.
+* **Definition of Done:** Verified via [`MILESTONE_9_ACCEPTANCE.md`](MILESTONE_9_ACCEPTANCE.md) (`419/419` pytest green, `ruff` `0`, `mypy` `0`, `3/3` `.exe` smoke PASS, `2/2` frozen M3 baselines `100.0%` `--strict` PASS).
 
 ---
 

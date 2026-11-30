@@ -1,7 +1,6 @@
 """Forensic analysis and taxonomy of all 34 acquisition trials in run2."""
 import math
 from pathlib import Path
-from typing import Any, Dict, List
 from aircontrol.recording.session import SessionRecorder
 
 def run_forensic_analysis():
@@ -17,7 +16,7 @@ def run_forensic_analysis():
     trial_ends = [e for e in events if e.get("type") == "task_event" and e.get("event_subtype") == "trial_end"]
 
     acq_ends = [e for e in trial_ends if e.get("task_name") in ("PINCH_ON_TARGET", "TARGET_ACQUISITION")]
-    
+
     print(f"Total Acquisition Trials: {len(acq_ends)}")
     print("=" * 110)
     print(f"{'Idx':3s} | {'Trial ID':18s} | {'Target (X,Y)':12s} | {'Rad':3s} | {'Outcome':7s} | {'MinDist':7s} | {'InTgt':5s} | {'PinchDistAtMin':14s} | {'SelDist':7s} | {'Failure Classification':28s}")
@@ -41,7 +40,6 @@ def run_forensic_analysis():
         tpos = te.get("target_pos")
         radius = te.get("target_width_px", 0.0) / 2.0
         outcome = te.get("outcome")
-        sel_pos = te.get("selection_pos")
         sel_err = te.get("selection_error_px")
 
         trial_frames = [f for t, f in frame_times if t and t_start_ns <= t <= t_end_ns]

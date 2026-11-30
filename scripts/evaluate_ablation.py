@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from aircontrol.control.coordinator import ControlCoordinator
-from aircontrol.control.dispatcher import ActionDispatcher, ActionEvent
+from aircontrol.control.dispatcher import ActionDispatcher
 from aircontrol.control.filter import FixedLowPassFilter2D, OneEuroFilter2D
 from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.control.mock import MockActionBackend
@@ -35,7 +35,6 @@ from aircontrol.core.types import (
     LANDMARK_NAMES,
     LandmarkPacket,
     LandmarkPoint,
-    Point3D,
 )
 from aircontrol.gestures.dwell import DwellDetector
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent
@@ -352,7 +351,6 @@ def benchmark_synthetic_pinch_latching(
     for preset in PRESETS:
         dispatcher, _, _ = create_pipeline_for_preset(preset)
         target_pos = None
-        latched_pos = None
         displacements_during_click = []
 
         for i in range(n_frames):
@@ -710,14 +708,14 @@ def main() -> int:
         j = jitter_res[p]
         s = step_res[p]
         r = ramp_res[p]
-        l = latch_res[p]
+        lat = latch_res[p]
         row = (
             f"{p:<18} | "
             f"{j['rms_jitter_px']:>9.2f}px | "
             f"{j['p95_jitter_px']:>9.2f}px | "
             f"{s['rise_time_90_ms']:>8.1f}ms | "
             f"{r['roughness_jerk']:>10.2f} | "
-            f"{l['max_pinch_slip_px']:>8.2f}px | "
+            f"{lat['max_pinch_slip_px']:>8.2f}px | "
             f"{j['overhead_us']:>7.2f}µs"
         )
         print(row)

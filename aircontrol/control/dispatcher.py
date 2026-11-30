@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 import math
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from aircontrol.control.backend import ActionBackend, MouseButton
 from aircontrol.control.coordinator import ControlCoordinator, StateTransitionEvent
@@ -15,7 +15,8 @@ from aircontrol.core.logger import get_logger
 from aircontrol.core.types import ControlState, LandmarkPacket
 from aircontrol.gestures.dwell import DwellDetector, DwellEvent
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent
-from aircontrol.gestures.scroll import ScrollDetector, ScrollEvent
+from aircontrol.gestures.scroll import ScrollDetector
+from aircontrol.intent.arbiter import LearnedIntentArbiter
 from aircontrol.intent.classifier import RuleBasedIntentClassifier
 
 logger = get_logger("control.dispatcher")
@@ -42,6 +43,7 @@ class ActionEvent:
     intent_transition_reason: str = ""
     intent_decision_info: Optional[Dict[str, Any]] = None
     dwell_progress: float = 0.0
+    intent_arbiter: Optional[Dict[str, Any]] = None
 
 
 class ActionDispatcher:
@@ -66,6 +68,7 @@ class ActionDispatcher:
         pinch_lock_timeout_s: float = 0.25,
         pre_pinch_stabilization_max_speed_px_s: Optional[float] = 700.0,
         pinch_precedence_over_scroll: bool = True,
+        learned_arbiter: Optional[LearnedIntentArbiter] = None,
     ) -> None:
         self.backend = backend
         self.coordinator = coordinator
@@ -84,6 +87,7 @@ class ActionDispatcher:
         self.pinch_lock_timeout_s = pinch_lock_timeout_s
         self.pre_pinch_stabilization_max_speed_px_s = pre_pinch_stabilization_max_speed_px_s
         self.pinch_precedence_over_scroll = pinch_precedence_over_scroll
+        self.learned_arbiter = learned_arbiter
 
         self._latched_cursor_pos: Optional[Tuple[int, int]] = None
         self._latched_time_ns: int = 0
@@ -109,6 +113,8 @@ class ActionDispatcher:
                 self.filter.reset()
             if self.intent_classifier is not None:
                 self.intent_classifier.reset(reason="safety_suspension_reset")
+            if self.learned_arbiter is not None:
+                self.learned_arbiter.reset(reason="safety_suspension_reset")
             if self.dwell_detector is not None:
                 self.dwell_detector.reset(reason="safety_suspension_reset")
 
@@ -126,6 +132,8 @@ class ActionDispatcher:
             self.filter.reset()
         if self.intent_classifier is not None:
             self.intent_classifier.reset(reason="camera_reconnect_reset")
+        if self.learned_arbiter is not None:
+            self.learned_arbiter.reset(reason="camera_reconnect_reset")
         if self.dwell_detector is not None:
             self.dwell_detector.reset(reason="camera_reconnect_reset")
 
@@ -153,6 +161,7 @@ class ActionDispatcher:
         intent_state_str: Optional[str] = None
         intent_reason_str: str = ""
         intent_info_dict: Optional[Dict[str, Any]] = None
+        intent_arbiter_dict: Optional[Dict[str, Any]] = None
         dwell_progress_val: float = 0.0
         dwell_event = DwellEvent.NONE
 
@@ -309,6 +318,18 @@ class ActionDispatcher:
                 self._latched_cursor_pos = None
                 cursor_x, cursor_y = smooth_screen_x, smooth_screen_y
 
+            has_active_pinch = (
+                pinch_event in (PinchEvent.PINCH_DOWN, PinchEvent.PINCH_HOLD, PinchEvent.PINCH_UP)
+                or self._pinch_down_active
+            )
+            effective_has_scroll = (
+                scroll_event.has_scroll and not has_active_pinch
+                if self.pinch_precedence_over_scroll
+                else scroll_event.has_scroll
+            )
+            if not effective_has_scroll:
+                scroll_dy = 0
+
             # 4b. Evaluate rule-based temporal intent recognition (observational in m4_rule_intent)
             if self.intent_classifier is not None:
                 intent_decision = self.intent_classifier.update(
@@ -322,6 +343,39 @@ class ActionDispatcher:
                 intent_state_str = intent_decision.state.value
                 intent_reason_str = intent_decision.transition_reason
                 intent_info_dict = intent_decision.decision_info
+
+            # 4b-canary. Evaluate Phase 2 Gated Canary Safety-Veto + Active-Closing Arbiter (opt-in only)
+            is_intent_vetoed = False
+            if self.learned_arbiter is not None:
+                existing_feats = (
+                    self.intent_classifier.feature_extractor.last_features
+                    if self.intent_classifier is not None
+                    else None
+                )
+                arbiter_res = self.learned_arbiter.arbitrate(
+                    timestamp_s=t_sec,
+                    cursor_pos=(float(smooth_screen_x), float(smooth_screen_y)),
+                    pinch_distance=pinch_dist,
+                    pinch_event=pinch_event,
+                    pinch_down_active=self._pinch_down_active,
+                    control_state=current_state,
+                    has_hand=True,
+                    has_scroll=effective_has_scroll,
+                    existing_features=existing_feats,
+                    rule_intent_state=intent_state_str,
+                )
+                intent_arbiter_dict = arbiter_res.to_dict()
+                if not arbiter_res.is_fallback:
+                    is_intent_vetoed = arbiter_res.veto_click
+                    if arbiter_res.effective_intent_state is not None:
+                        intent_state_str = arbiter_res.effective_intent_state
+                        intent_reason_str = arbiter_res.arbitration_decision
+                    if is_intent_vetoed:
+                        # Release any premature onset latch/lock so transit cursor remains fluid
+                        self._latched_cursor_pos = None
+                        self._pinch_locked_pos = None
+                        self._pinch_lock_active = False
+                        cursor_x, cursor_y = smooth_screen_x, smooth_screen_y
 
             # 4c. Evaluate optional dwell selection with centralized pinch-priority arbitration
             if self.dwell_detector is not None:
@@ -341,32 +395,21 @@ class ActionDispatcher:
                 dwell_event = dwell_res.event
                 dwell_progress_val = dwell_res.progress
 
-            has_active_pinch = (
-                pinch_event in (PinchEvent.PINCH_DOWN, PinchEvent.PINCH_HOLD, PinchEvent.PINCH_UP)
-                or self._pinch_down_active
-            )
-            effective_has_scroll = (
-                scroll_event.has_scroll and not has_active_pinch
-                if self.pinch_precedence_over_scroll
-                else scroll_event.has_scroll
-            )
-            if not effective_has_scroll:
-                scroll_dy = 0
-
-            # Ballistic movement click suppression:
+            # Ballistic movement click suppression + Phase 2 canary transit veto:
             # If cursor speed exceeds pre_pinch_stabilization_max_speed_px_s during transit,
-            # suppress discrete click onset (PINCH_DOWN) to prevent in-flight false selections.
-            # Active selections/drags (where _pinch_down_active is True) are never interrupted by speed.
+            # or Candidate 3 high-confidence MOVING transit veto fires, suppress discrete click onset (PINCH_DOWN).
+            # Active selections/drags (where _pinch_down_active is True) are never interrupted.
             is_ballistic_down = (
                 pinch_event == PinchEvent.PINCH_DOWN
                 and self.pre_pinch_stabilization_max_speed_px_s is not None
                 and self.filter is not None
                 and self.filter.last_speed >= self.pre_pinch_stabilization_max_speed_px_s
             )
+            is_click_suppressed = is_ballistic_down or is_intent_vetoed
 
             if effective_has_scroll:
                 gesture_name = f"SCROLL_{'UP' if scroll_dy > 0 else 'DOWN'}"
-            elif pinch_event == PinchEvent.PINCH_DOWN and not is_ballistic_down:
+            elif pinch_event == PinchEvent.PINCH_DOWN and not is_click_suppressed:
                 gesture_name = "PINCH_CLICK"
             elif pinch_event == PinchEvent.PINCH_HOLD:
                 is_held = (self._pinch_locked_pos is not None) if self.pinch_lock_enabled else (self._latched_cursor_pos is not None)
@@ -397,7 +440,7 @@ class ActionDispatcher:
                         # Centralized click arbitration: pinch onset always preempts dwell click
                         # Explicit prevention of repeated click dispatch during a single continuous pinch
                         if self.coordinator.is_epoch_valid(epoch):
-                            if pinch_event == PinchEvent.PINCH_DOWN and not is_ballistic_down:
+                            if pinch_event == PinchEvent.PINCH_DOWN and not is_click_suppressed:
                                 if not self._pinch_down_active:
                                     self.backend.mouse_down(MouseButton.LEFT)
                                     self._pinch_down_active = True
@@ -432,6 +475,19 @@ class ActionDispatcher:
                 intent_state_str = intent_decision.state.value
                 intent_reason_str = intent_decision.transition_reason
                 intent_info_dict = intent_decision.decision_info
+
+            if self.learned_arbiter is not None:
+                arbiter_res = self.learned_arbiter.arbitrate(
+                    timestamp_s=t_sec,
+                    cursor_pos=None,
+                    pinch_distance=1.0,
+                    pinch_event=PinchEvent.NONE,
+                    pinch_down_active=False,
+                    control_state=current_state,
+                    has_hand=False,
+                    rule_intent_state=intent_state_str,
+                )
+                intent_arbiter_dict = arbiter_res.to_dict()
 
             if self.dwell_detector is not None:
                 self.dwell_detector.reset(reason="tracking_loss_reset")
@@ -480,4 +536,5 @@ class ActionDispatcher:
             intent_transition_reason=intent_reason_str,
             intent_decision_info=intent_info_dict,
             dwell_progress=dwell_progress_val,
+            intent_arbiter=intent_arbiter_dict,
         )

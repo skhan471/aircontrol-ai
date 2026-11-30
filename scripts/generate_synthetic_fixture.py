@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from aircontrol.control.coordinator import ControlCoordinator
-from aircontrol.control.dispatcher import ActionDispatcher, ActionEvent
+from aircontrol.control.dispatcher import ActionDispatcher
 from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.control.mock import MockActionBackend
 from aircontrol.core.config import AppConfig

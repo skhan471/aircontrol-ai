@@ -18,7 +18,7 @@ import logging
 from pathlib import Path
 import sys
 import time
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Union
 import numpy as np
 
 from aircontrol.intent.shadow import ACCEPTED_CANDIDATE3_SHA256

@@ -6,15 +6,14 @@ import time
 import pytest
 
 from aircontrol.core.config import AppConfig
-from aircontrol.core.types import FramePacket, HandLandmarks, LandmarkPacket, LandmarkPoint
+from aircontrol.core.types import FramePacket, LandmarkPacket
 from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.evaluation.calibration import (
     CALIBRATION_SCHEMA_VERSION,
-    CalibrationResult,
     NINE_POINT_GRID,
     ReachabilityCalibrator,
 )
-from aircontrol.gestures.pinch import PinchDetector, PinchEvent
+from aircontrol.gestures.pinch import PinchDetector
 from scripts.calibrate_reachability import (
     process_calibration_frame,
     run_live_calibration,
@@ -55,7 +54,7 @@ def test_reachability_calibrator_dwell_and_pinch_confirmation():
 
     for _ in range(6):
         t += 0.05
-        info = calibrator.step(
+        calibrator.step(
             timestamp_s=t,
             cursor_pos=(tx0, ty0),
             has_hand=True,

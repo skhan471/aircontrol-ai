@@ -4,20 +4,18 @@ import csv
 import json
 import math
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 import numpy as np
 
 
 def audit_stationary_jitter_intervals(file_path: str) -> Dict[str, Any]:
     """Audit HOLD_STILL jitter using only valid, contiguous, tracked, stationary intervals after target-settling time."""
-    session_name = os.path.basename(file_path)
-    
     trials_data: Dict[str, List[Dict[str, Any]]] = {
         "HOLD_STILL_01": [],
         "HOLD_STILL_02": [],
         "HOLD_STILL_03": [],
     }
-    
+
     with open(file_path, "r", encoding="utf-8") as f:
         for line in f:
             if "task_info" not in line:
@@ -27,13 +25,13 @@ def audit_stationary_jitter_intervals(file_path: str) -> Dict[str, Any]:
             tid = t_info.get("trial_id")
             if tid in trials_data:
                 trials_data[tid].append(obj)
-                
+
     audit_results: Dict[str, Any] = {}
-    
+
     for tid, frames in trials_data.items():
         total_frames = len(frames)
         tracked_frames = [f for f in frames if f.get("has_tracking")]
-        
+
         # Historical baseline calculation (from evaluate_milestone4.py: pts[10:])
         pts_all_tracked = [f["cursor_screen"] for f in tracked_frames]
         if len(pts_all_tracked) > 10:
@@ -42,7 +40,7 @@ def audit_stationary_jitter_intervals(file_path: str) -> Dict[str, Any]:
             hist_rms = float(np.sqrt(np.mean(np.sum((hist_pts - hist_mean) ** 2, axis=1))))
         else:
             hist_rms = 0.0
-            
+
         # Segment into contiguous tracked segments
         segments: List[List[Dict[str, Any]]] = []
         cur_seg: List[Dict[str, Any]] = []
@@ -55,7 +53,7 @@ def audit_stationary_jitter_intervals(file_path: str) -> Dict[str, Any]:
                     cur_seg = []
         if cur_seg:
             segments.append(cur_seg)
-            
+
         # Target settling time: Exclude initial 2.0s settling time
         # Within contiguous segments after settling time:
         settled_segments: List[List[Dict[str, Any]]] = []
@@ -63,7 +61,7 @@ def audit_stationary_jitter_intervals(file_path: str) -> Dict[str, Any]:
             valid_seg = [f for f in seg if f["task_info"]["elapsed_s"] >= 2.0]
             if len(valid_seg) >= 5:  # at least 5 contiguous frames
                 settled_segments.append(valid_seg)
-                
+
         # Also analyze stationary intervals within settled segments (excluding gross repositioning / approach)
         # In a HOLD_STILL trial, the target is at (960, 540).
         # We compute:
@@ -73,26 +71,26 @@ def audit_stationary_jitter_intervals(file_path: str) -> Dict[str, Any]:
         # We compute both:
         # - Segment-demeaned dispersion (jitter around stationary hand center)
         # - Frame-to-frame displacement (high-frequency tremor step)
-        
+
         all_raw_pts: List[np.ndarray] = []
         all_filt_pts: List[np.ndarray] = []
         raw_f2f_diffs: List[float] = []
         filt_f2f_diffs: List[float] = []
         raw_deviations: List[float] = []
         filt_deviations: List[float] = []
-        
+
         for seg in settled_segments:
             r_pts = np.asarray([f["raw_screen"] for f in seg], dtype=np.float64)
             f_pts = np.asarray([f["filtered_screen"] for f in seg], dtype=np.float64)
             all_raw_pts.append(r_pts)
             all_filt_pts.append(f_pts)
-            
+
             # Frame-to-frame step displacements
             r_diff = np.sqrt(np.sum(np.diff(r_pts, axis=0) ** 2, axis=1))
             f_diff = np.sqrt(np.sum(np.diff(f_pts, axis=0) ** 2, axis=1))
             raw_f2f_diffs.extend(r_diff.tolist())
             filt_f2f_diffs.extend(f_diff.tolist())
-            
+
             # Deviations from segment local mean position
             r_mean = np.mean(r_pts, axis=0)
             f_mean = np.mean(f_pts, axis=0)
@@ -100,7 +98,7 @@ def audit_stationary_jitter_intervals(file_path: str) -> Dict[str, Any]:
             f_dev = np.sqrt(np.sum((f_pts - f_mean) ** 2, axis=1))
             raw_deviations.extend(r_dev.tolist())
             filt_deviations.extend(f_dev.tolist())
-            
+
         sample_count = len(raw_deviations)
         if sample_count > 0:
             raw_rms = float(np.sqrt(np.mean(np.array(raw_deviations) ** 2)))
@@ -108,7 +106,7 @@ def audit_stationary_jitter_intervals(file_path: str) -> Dict[str, Any]:
             raw_p95 = float(np.percentile(raw_deviations, 95))
             raw_f2f_mean = float(np.mean(raw_f2f_diffs)) if raw_f2f_diffs else 0.0
             raw_f2f_med = float(np.median(raw_f2f_diffs)) if raw_f2f_diffs else 0.0
-            
+
             filt_rms = float(np.sqrt(np.mean(np.array(filt_deviations) ** 2)))
             filt_med = float(np.median(filt_deviations))
             filt_p95 = float(np.percentile(filt_deviations, 95))
@@ -117,7 +115,7 @@ def audit_stationary_jitter_intervals(file_path: str) -> Dict[str, Any]:
         else:
             raw_rms = raw_med = raw_p95 = raw_f2f_mean = raw_f2f_med = 0.0
             filt_rms = filt_med = filt_p95 = filt_f2f_mean = filt_f2f_med = 0.0
-            
+
         audit_results[tid] = {
             "total_frames": total_frames,
             "tracked_frames": len(tracked_frames),
@@ -139,7 +137,7 @@ def audit_stationary_jitter_intervals(file_path: str) -> Dict[str, Any]:
                 "median_f2f_step_px": round(filt_f2f_med, 2),
             },
         }
-        
+
     return audit_results
 
 
@@ -147,11 +145,11 @@ def trace_all_selection_failures(file_path: str) -> List[Dict[str, Any]]:
     """Trace every physical selection failure across all acquisition trials in a session."""
     session_tag = "session_A" if "_A" in file_path else "session_B"
     session_name = os.path.basename(file_path)
-    
+
     # Read all lines
     frames_by_trial: Dict[str, List[Dict[str, Any]]] = {}
     trial_events_by_id: Dict[str, Dict[str, Any]] = {}
-    
+
     with open(file_path, "r", encoding="utf-8") as f:
         for line in f:
             obj = json.loads(line)
@@ -165,21 +163,21 @@ def trace_all_selection_failures(file_path: str) -> List[Dict[str, Any]]:
                 tid = obj["task_info"].get("trial_id")
                 if tid:
                     frames_by_trial.setdefault(tid, []).append(obj)
-                    
+
     target_trial_ids = (
         [f"PINCH_ON_TARGET_{i:02d}" for i in range(1, 11)]
         + [f"TARGET_ACQ_{i:02d}" for i in range(1, 25)]
     )
-    
+
     trial_traces: List[Dict[str, Any]] = []
-    
+
     for tid in target_trial_ids:
         frames = frames_by_trial.get(tid, [])
         end_ev = trial_events_by_id.get(tid, {})
-        
+
         if not frames:
             continue
-            
+
         t_info = frames[0]["task_info"]
         task_name = t_info.get("task_name")
         target_pos = t_info.get("target_pos", [960, 540])
@@ -188,16 +186,16 @@ def trace_all_selection_failures(file_path: str) -> List[Dict[str, Any]]:
         target_radius = target_width / 2.0
         movement_distance = float(t_info.get("movement_distance_px", 0.0))
         fitts_id = float(t_info.get("fitts_id", 0.0))
-        
+
         total_frames = len(frames)
         tracked_frames = [f for f in frames if f.get("has_tracking")]
         tracking_pct = (len(tracked_frames) / total_frames * 100.0) if total_frames > 0 else 0.0
-        
+
         # Check if cursor ever entered target radius during ANY tracked frame
         min_dist_to_target = float("inf")
         ever_entered_target = False
         frames_inside_target = 0
-        
+
         for f in tracked_frames:
             cx, cy = f["cursor_screen"]
             d = math.hypot(cx - tx, cy - ty)
@@ -206,7 +204,7 @@ def trace_all_selection_failures(file_path: str) -> List[Dict[str, Any]]:
             if d <= target_radius:
                 ever_entered_target = True
                 frames_inside_target += 1
-                
+
         # Terminal outcome
         outcome = end_ev.get("outcome", t_info.get("selection_outcome", "UNKNOWN"))
         selection_gesture = end_ev.get("selection_gesture", "NONE")
@@ -224,18 +222,18 @@ def trace_all_selection_failures(file_path: str) -> List[Dict[str, Any]]:
             selection_type = "DWELL"
         else:
             selection_type = outcome
-            
+
         # Pinch trace: Find pinch onset, pre-pinch, and click dispatch frames
         pinch_onset_frame: Optional[Dict[str, Any]] = None
         pre_pinch_frame: Optional[Dict[str, Any]] = None
         click_dispatch_frame: Optional[Dict[str, Any]] = None
-        
+
         # Find click dispatch frame
         for f in frames:
             if f["task_info"].get("selection_attempted") or f.get("action_dispatched") and f.get("gesture") in ("PINCH_CLICK", "DWELL_CLICK"):
                 click_dispatch_frame = f
                 break
-                
+
         # Find pinch onset frame (first frame where pinch event is PINCH_DOWN or distance drops below press threshold)
         for i, f in enumerate(frames):
             p_ev = (f.get("pinch") or {}).get("event")
@@ -247,7 +245,7 @@ def trace_all_selection_failures(file_path: str) -> List[Dict[str, Any]]:
                         pre_pinch_frame = frames[i - lookback]
                         break
                 break
-                
+
         # If click dispatch frame exists, extract coordinates
         if click_dispatch_frame is not None:
             dispatch_pos = click_dispatch_frame["cursor_screen"]
@@ -255,33 +253,33 @@ def trace_all_selection_failures(file_path: str) -> List[Dict[str, Any]]:
         else:
             dispatch_pos = frames[-1]["cursor_screen"]
             dispatch_dist = math.hypot(dispatch_pos[0] - tx, dispatch_pos[1] - ty)
-            
+
         if pinch_onset_frame is not None:
             pinch_onset_pos = pinch_onset_frame["cursor_screen"]
             pinch_onset_dist = math.hypot(pinch_onset_pos[0] - tx, pinch_onset_pos[1] - ty)
         else:
             pinch_onset_pos = None
             pinch_onset_dist = None
-            
+
         if pre_pinch_frame is not None:
             pre_pinch_pos = pre_pinch_frame["cursor_screen"]
             pre_pinch_dist = math.hypot(pre_pinch_pos[0] - tx, pre_pinch_pos[1] - ty)
         else:
             pre_pinch_pos = None
             pre_pinch_dist = None
-            
+
         # Displacement during pinch (between onset and dispatch)
         if pinch_onset_pos is not None and dispatch_pos is not None:
             pinch_displacement = math.hypot(dispatch_pos[0] - pinch_onset_pos[0], dispatch_pos[1] - pinch_onset_pos[1])
         else:
             pinch_displacement = 0.0
-            
+
         # Displacement between pre-pinch and dispatch
         if pre_pinch_pos is not None and dispatch_pos is not None:
             pre_pinch_to_dispatch_disp = math.hypot(dispatch_pos[0] - pre_pinch_pos[0], dispatch_pos[1] - pre_pinch_pos[1])
         else:
             pre_pinch_to_dispatch_disp = 0.0
-            
+
         # Root cause classification taxonomy
         # Categories:
         # A. PINCH_DEFLECTION_OUTSIDE: Cursor was inside target (or within target radius + 15px) at onset, but pinch deflection pushed it out.
@@ -289,7 +287,7 @@ def trace_all_selection_failures(file_path: str) -> List[Dict[str, Any]]:
         # C. DWELL_DRIFT_OR_FALSE_SELECTION: Dwell fired prematurely while moving or outside target.
         # D. TIMEOUT_UNREACHED: Time expired before user could reach target or click.
         # E. NEAR_MISS_OUTSIDE: Cursor approached target (within 1.5x radius), but clicked slightly outside without entering.
-        
+
         if outcome == "TIMEOUT":
             failure_category = "TIMEOUT_EXPIRED"
         elif selection_type == "DWELL":
@@ -308,7 +306,7 @@ def trace_all_selection_failures(file_path: str) -> List[Dict[str, Any]]:
                 failure_category = "PINCH_GROSS_POINTING_ERROR"
         else:
             failure_category = "OTHER_FAILURE"
-            
+
         trace_record = {
             "session_tag": session_tag,
             "session_file": session_name,
@@ -336,7 +334,7 @@ def trace_all_selection_failures(file_path: str) -> List[Dict[str, Any]]:
             "failure_category": failure_category,
         }
         trial_traces.append(trace_record)
-        
+
     return trial_traces
 
 
@@ -344,14 +342,14 @@ def main():
     print("=" * 70)
     print("AIRCONTROL AI — MILESTONE 4.4 AUDIT & TRACE PIPELINE")
     print("=" * 70)
-    
+
     # 1. Audit stationary jitter
     file_a = "logs/session_physical_m4_precision_A.jsonl"
     file_b = "logs/session_physical_m4_precision_B.jsonl"
-    
+
     jitter_a = audit_stationary_jitter_intervals(file_a)
     jitter_b = audit_stationary_jitter_intervals(file_b)
-    
+
     print("\n--- JITTER AUDIT SUMMARY TABLE ---")
     print("| Session | Trial | Valid Frames | Hist RMS (px) | Corrected Raw RMS (px) | Corrected Filt RMS (px) | Filt Median Dev (px) | Filt P95 Dev (px) | Filt Mean F2F Step (px) |")
     print("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
@@ -359,13 +357,13 @@ def main():
         print(f"| Session A | {tid} | {res['valid_sample_count']} | {res['historical_rms_px']} | {res['corrected_raw']['rms_px']} | {res['corrected_filtered']['rms_px']} | {res['corrected_filtered']['median_dev_px']} | {res['corrected_filtered']['p95_dev_px']} | {res['corrected_filtered']['mean_f2f_step_px']} |")
     for tid, res in jitter_b.items():
         print(f"| Session B | {tid} | {res['valid_sample_count']} | {res['historical_rms_px']} | {res['corrected_raw']['rms_px']} | {res['corrected_filtered']['rms_px']} | {res['corrected_filtered']['median_dev_px']} | {res['corrected_filtered']['p95_dev_px']} | {res['corrected_filtered']['mean_f2f_step_px']} |")
-        
+
     # 2. Trace all 68 selection failures
     traces_a = trace_all_selection_failures(file_a)
     traces_b = trace_all_selection_failures(file_b)
     all_traces = traces_a + traces_b
     print(f"\nTotal acquisition trials traced: {len(all_traces)} (Session A: {len(traces_a)}, Session B: {len(traces_b)})")
-    
+
     # Write trial-level CSV
     csv_path = "logs/milestone4_4_precision_68_trial_traces.csv"
     fieldnames = list(all_traces[0].keys())
@@ -375,16 +373,16 @@ def main():
         for tr in all_traces:
             writer.writerow(tr)
     print(f"Saved 68-trial trace CSV to: {csv_path}")
-    
+
     # Failure taxonomy breakdown
     categories: Dict[str, int] = {}
     ever_entered_count = 0
     pinch_count = 0
     dwell_count = 0
     timeout_count = 0
-    
+
     displacements_during_pinch: List[float] = []
-    
+
     for tr in all_traces:
         cat = tr["failure_category"]
         categories[cat] = categories.get(cat, 0) + 1
@@ -399,7 +397,7 @@ def main():
             dwell_count += 1
         elif st == "TIMEOUT":
             timeout_count += 1
-            
+
     print("\n--- 68-TRIAL FAILURE TAXONOMY ---")
     print(f"Total Trials Traced: {len(all_traces)}")
     print(f"  Pinch Selections:   {pinch_count} ({pinch_count/len(all_traces)*100:.1f}%)")
@@ -409,7 +407,7 @@ def main():
     print("\nBreakdown by Category:")
     for cat, count in sorted(categories.items(), key=lambda x: -x[1]):
         print(f"  - {cat}: {count} trials ({count/len(all_traces)*100:.1f}%)")
-        
+
     if displacements_during_pinch:
         disp_arr = np.array(displacements_during_pinch)
         print(f"\nPinch-Induced Cursor Displacement (n={len(disp_arr)} pinch selections):")

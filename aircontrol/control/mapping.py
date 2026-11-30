@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Literal, Optional, Tuple
+from typing import Any, Literal, Optional, Tuple
 import numpy as np
 
 from aircontrol.core.types import HandLandmarks, Point2D
@@ -228,7 +228,7 @@ class CoordinateMapper:
         # 5. Apply controlled fine-movement velocity damping if precision gain is enabled
         if self.precision_gain_enabled and timestamp_s is not None and self._prev_timestamp_s is not None:
             dt = timestamp_s - self._prev_timestamp_s
-            if 0.001 < dt < 0.25 and self._prev_out_x is not None:
+            if 0.001 < dt < 0.25 and self._prev_out_x is not None and self._prev_out_y is not None:
                 err_x = float(raw_screen_x - self._prev_out_x)
                 err_y = float(raw_screen_y - self._prev_out_y)
                 speed = math.hypot(err_x, err_y) / dt

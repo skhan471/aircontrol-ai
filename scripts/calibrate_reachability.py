@@ -13,20 +13,16 @@ import math
 from pathlib import Path
 import sys
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 import cv2
 import numpy as np
 
 from aircontrol.core.config import AppConfig
-from aircontrol.core.types import FramePacket, LandmarkPacket, Point3D
+from aircontrol.core.types import FramePacket, LandmarkPacket
 from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.evaluation.calibration import (
-    CALIBRATION_SCHEMA_VERSION,
-    NINE_POINT_GRID,
-    CalibrationPointSpec,
     CalibrationResult,
     ReachabilityCalibrator,
-    validate_calibration_transforms,
 )
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent
 from aircontrol.recording.session import SessionRecorder
@@ -245,12 +241,12 @@ def run_live_calibration(
     Press 'S' to skip an unreachable target; press ESC to abort.
     """
     scr_w, scr_h = screen_size
-    print(f"\n[AirControl AI] Starting Live 9-Point Reachability Calibration...")
+    print("\n[AirControl AI] Starting Live 9-Point Reachability Calibration...")
     print(f"  Preset:     {preset_name}")
     print(f"  Screen:     {scr_w} x {scr_h}")
     print(f"  Camera Idx: {camera_index}")
     print(f"  Dwell:      {dwell_confirm_s}s")
-    print(f"  Controls:   Dwell 1.0s OR Space = Confirm | S = Skip Target | ESC = Abort\n")
+    print("  Controls:   Dwell 1.0s OR Space = Confirm | S = Skip Target | ESC = Abort\n")
 
     # Initialize vision and mapping components using production config
     app_config = AppConfig().apply_preset(preset_name)

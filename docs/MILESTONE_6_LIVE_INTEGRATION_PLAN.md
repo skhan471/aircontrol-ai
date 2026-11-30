@@ -2,10 +2,20 @@
 
 **Project:** AirControl AI — Touchless Air-Mouse for Windows  
 **Milestone:** 6 (Real-Time Learned Intent Integration & Production Safety Validation)  
-**Date:** 2026-11-07  
+**Date:** 2026-11-07 *(Updated: 2026-11-28 — Milestone 6 Phase 1 ACCEPTED & Phase 2 CLOSED)*  
 **Author:** Antigravity Autonomous Pair Programmer  
-**Status:** **`DRAFT — PENDING MILESTONE 6 AUTHORIZATION`**  
-*(Pre-requisite: Milestone 5 Offline Acceptance `PASS` under Commit [`0aa61f7`](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai). Production learned intent remains strictly **`DISABLED`** until all Phase 1–5 entry gates are passed.)*
+**Status:** **`CLOSED — PHASE 1 ACCEPTED (8/8) & PHASE 2 ACCEPTED WITH DOCUMENTED ENVIRONMENTAL WAIVER (OPT-IN CANARY)`**  
+*(Pre-requisite: Milestone 5 Offline Acceptance `PASS` under Commit [`0aa61f7`](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai). Default production configuration remains strictly **`config.intent.enabled = False` / `mode = "rule"`**; `learned_canary` is cleared exclusively for opt-in activation via `--intent-mode learned_canary`.)*
+
+---
+
+## 0. Milestone 6 Closure Status Summary (Updated 2026-11-28)
+
+| Stage | Scope & Evidence | Formal Verdict | Acceptance Report |
+| :--- | :--- | :---: | :--- |
+| **Phase 1: Shadow-Mode Inference** | `50,868` AC-unlocked physical shadow frames (`0.0%` dispatch authority), `8/8` gates PASS, classifier mean `0.0093 ms`, Candidate 3 frozen SHA-256 verified | **`ACCEPTED`** | [`docs/MILESTONE_6_PHASE_1_ACCEPTANCE.md`](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai/docs/MILESTONE_6_PHASE_1_ACCEPTANCE.md) |
+| **Phase 2: Gated Canary Arbitration, Paired A/B Pilot, Live Dwell & Safety Closure** | Consolidates safety-veto + Active-Closing Guard + open-hand stationary saturation guard (`arbiter.py:480`), 39-trial seed-42 paired A/B (`+11.76%` completion, `+0.2897 bits/s` Fitts' TP, `-75%` `DISTRACTORS` false clicks, `0.0056 ms` classifier mean, `0.0000%` drops), live `m4_full` dwell (`26` clicks, `0` spurious aborts, `2` confirmed ballistic `VETO_CLICK`s), `5/5` `100.0%` `--strict` replays, `379/379` unit tests, and opt-in `--intent-mode learned_canary` rollout | **`CLOSED` (`ACCEPTED WITH DOCUMENTED ENVIRONMENTAL WAIVER`)** | [`docs/MILESTONE_6_PHASE_2_ACCEPTANCE.md`](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai/docs/MILESTONE_6_PHASE_2_ACCEPTANCE.md) |
+| **Next Active Milestone** | Transition to **Milestone 7: Production PySide6 Desktop Application, Canary/Calibration UX & Windows Packaging** (see [`docs/DEVELOPMENT_PLAN.md`](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai/docs/DEVELOPMENT_PLAN.md)) | **`ACTIVE / NEXT`** | [`docs/DEVELOPMENT_PLAN.md`](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai/docs/DEVELOPMENT_PLAN.md) |
 
 ---
 

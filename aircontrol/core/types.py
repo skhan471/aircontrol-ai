@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass, field
-from typing import List, Optional, Tuple, Any
+from dataclasses import dataclass
+from typing import List, Optional, Tuple
 import numpy as np
 
 
@@ -212,6 +212,7 @@ class LandmarkPacket:
 class LatencyMetrics:
     """Rolling window aggregation of pipeline latency and throughput."""
     fps: float = 0.0
+    capture_fps: float = 0.0
     capture_median_ms: float = 0.0
     capture_p95_ms: float = 0.0
     queue_wait_median_ms: float = 0.0

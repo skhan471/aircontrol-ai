@@ -13,8 +13,10 @@ __pycache__/
 build/
 dist/
 
-# Pytest & coverage
+# Pytest, linter & type-check caches
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .coverage
 htmlcov/
 
@@ -25,6 +27,8 @@ datasets/
 logs/
 *.session.json
 *.jsonl
+settings.json
+*.user_settings.json
 
 # Downloaded models & binaries (optional local cache)
 models/*.task

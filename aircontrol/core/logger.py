@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import Optional
+from typing import Optional, TextIO
 
 _LOG_FORMAT = "[%(asctime)s.%(msecs)03d] [%(levelname)s] [%(name)s:%(funcName)s]: %(message)s"
 _DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
-def configure_logging(level: int = logging.INFO, stream: Optional[object] = None) -> None:
+def configure_logging(level: int = logging.INFO, stream: Optional[TextIO] = None) -> None:
     """Configure root logger with unified timestamps and format."""
     target_stream = stream or sys.stdout
     handler = logging.StreamHandler(target_stream)

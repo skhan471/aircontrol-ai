@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import atexit
 import ctypes
-from ctypes import wintypes
 import sys
 import threading
 from typing import Tuple

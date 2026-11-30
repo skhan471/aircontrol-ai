@@ -6,7 +6,6 @@ import ctypes
 from ctypes import wintypes
 import sys
 import threading
-import time
 from typing import Callable, Optional
 
 from aircontrol.core.logger import get_logger

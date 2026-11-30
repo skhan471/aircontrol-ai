@@ -1,8 +1,6 @@
 """Audit script for Milestone 4.4.1 Physical Pilot Evaluation and Recording Integrity."""
 
 from pathlib import Path
-from typing import Any, Dict, List
-import numpy as np
 from aircontrol.recording.session import SessionRecorder
 from aircontrol.evaluation.tasks import validate_session_trial_sequence
 
@@ -21,8 +19,7 @@ def run_audit(session_path: Path):
     print(f"  Tracked frames: {tracked_frames} ({tracked_frames/max(1, total_frames)*100:.2f}%)")
 
     t_starts = [f.get("timestamps", {}).get("capture_start_ns") for f in frames if f.get("timestamps")]
-    t_ends = [f.get("timestamps", {}).get("dispatch_end_ns") for f in frames if f.get("timestamps")]
-    
+
     if t_starts and t_starts[0] and t_starts[-1]:
         duration_s = (t_starts[-1] - t_starts[0]) / 1e9
         fps = (len(t_starts) - 1) / duration_s if duration_s > 0 else 0.0

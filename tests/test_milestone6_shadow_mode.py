@@ -14,14 +14,12 @@ Verifies:
 
 from __future__ import annotations
 
-import collections
 import json
 from pathlib import Path
 import time
-from typing import List, Tuple
+from typing import List
 
 import numpy as np
-import pytest
 
 from aircontrol.control.coordinator import ControlCoordinator, ControlState
 from aircontrol.control.dispatcher import ActionDispatcher, ActionEvent
@@ -29,10 +27,10 @@ from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.control.mock import MockActionBackend
 from aircontrol.core.config import AppConfig
 from aircontrol.core.queue import DropOldestQueue
-from aircontrol.gestures.pinch import PinchDetector, PinchEvent
+from aircontrol.gestures.pinch import PinchDetector
 from aircontrol.gestures.scroll import ScrollDetector
-from aircontrol.intent.classifier import IntentState, RuleBasedIntentClassifier
-from aircontrol.intent.features import FEATURE_NAMES, TemporalIntentFeatures
+from aircontrol.intent.classifier import RuleBasedIntentClassifier
+from aircontrol.intent.features import FEATURE_NAMES
 from aircontrol.intent.shadow import (
     ACCEPTED_CANDIDATE3_SHA256,
     DEFAULT_SHADOW_MODEL_PATH,
@@ -190,7 +188,7 @@ class TestShadowIntentEngineCore:
 
         # Prime with 5 tracking frames
         for i in range(5):
-            res = engine.process_frame(
+            engine.process_frame(
                 timestamp_s=1.0 + i * 0.033,
                 cursor_pos=(100.0, 100.0),
                 pinch_distance=0.50,
@@ -358,7 +356,7 @@ class TestPipelineWorkerShadowIntegration:
         # Process frame while pinching to simulate button press
         pkt = make_synthetic_packet(1, thumb_y=0.50, index_y=0.50)
         action_evt = dispatcher.process_frame(pkt, timestamp_s=1.0)
-        shadow_res = shadow_engine.process_frame(1.0, (960.0, 540.0), action_evt.pinch_distance, True)
+        shadow_engine.process_frame(1.0, (960.0, 540.0), action_evt.pinch_distance, True)
 
         # Trigger emergency stop
         coordinator.emergency_stop(trigger="hotkey", reason="user_estop")
@@ -367,7 +365,7 @@ class TestPipelineWorkerShadowIntegration:
         # Process next frame
         pkt2 = make_synthetic_packet(2, thumb_y=0.50, index_y=0.50)
         action_evt2 = dispatcher.process_frame(pkt2, timestamp_s=1.033)
-        shadow_res2 = shadow_engine.process_frame(1.033, (960.0, 540.0), action_evt2.pinch_distance, True)
+        shadow_engine.process_frame(1.033, (960.0, 540.0), action_evt2.pinch_distance, True)
 
         assert action_evt2.control_state == ControlState.EMERGENCY_STOP
         assert action_evt2.action_dispatched is False
@@ -756,22 +754,23 @@ class TestPipelineWorkerShadowIntegration:
         assert rep_err["gates"]["gate_8_pipeline_errors"]["passed"] is False
 
     def test_camera_queue_size_configuration_and_jitter_buffer(self):
-        """Verify CameraConfig.queue_size defaults to 2 and absorbs 1-frame jitter without drops."""
+        """Verify CameraConfig.queue_size defaults to 3 and absorbs 2-frame jitter without drops."""
         from aircontrol.core.config import AppConfig, CameraConfig
         from aircontrol.core.queue import DropOldestQueue
         from aircontrol.ui.main_window import MainWindow
 
         # 1. Config defaults
         cam_cfg = CameraConfig()
-        assert cam_cfg.queue_size == 2
+        assert cam_cfg.queue_size == 3
 
         # 2. Custom queue size bounds
-        cam_cfg3 = CameraConfig(queue_size=3)
-        assert cam_cfg3.queue_size == 3
+        cam_cfg4 = CameraConfig(queue_size=4)
+        assert cam_cfg4.queue_size == 4
 
-        # 3. Jitter burst absorption test (maxsize=1 vs maxsize=2)
+        # 3. Jitter burst absorption test (maxsize=1 vs maxsize=2 vs maxsize=3)
         q1 = DropOldestQueue(maxsize=1)
         q2 = DropOldestQueue(maxsize=2)
+        q3 = DropOldestQueue(maxsize=3)
 
         # Producer pushes 2 frames in rapid succession while consumer is busy
         q1.put("frame_1")
@@ -785,6 +784,15 @@ class TestPipelineWorkerShadowIntegration:
         assert q2.get() == "frame_1"
         assert q2.get() == "frame_2"
 
+        # Producer pushes 3 frames in rapid succession
+        q3.put("frame_1")
+        q3.put("frame_2")
+        q3.put("frame_3")  # maxsize=3 buffers all three frames
+        assert q3.dropped_count == 0
+        assert q3.get() == "frame_1"
+        assert q3.get() == "frame_2"
+        assert q3.get() == "frame_3"
+
         # 4. MainWindow integration
         import os
         from PySide6.QtWidgets import QApplication
@@ -795,9 +803,8 @@ class TestPipelineWorkerShadowIntegration:
         os.environ["AIRCONTROL_MOCK_BACKEND"] = "1"
         app_cfg = AppConfig()
         app_cfg.camera.device_index = -1  # Synthetic so no real camera is locked
-        app_cfg.camera.queue_size = 2
         win = MainWindow(config=app_cfg)
         try:
-            assert win.frame_queue.maxsize == 2
+            assert win.frame_queue.maxsize == 3
         finally:
             win.shutdown()

@@ -1,15 +1,11 @@
 """Unit tests for configuration validation and JSON persistence."""
 
-import json
 from pathlib import Path
 import pytest
 from pydantic import ValidationError
 from aircontrol.core.config import (
     AppConfig,
     CameraConfig,
-    FilterConfig,
-    IntentConfig,
-    SafetyConfig,
     TrackingConfig,
 )
 

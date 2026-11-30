@@ -1,0 +1,100 @@
+{
+  "schema_version": "1.0",
+  "release_tag": "v1.0.0-rc1",
+  "pep440_version": "1.0.0rc1",
+  "generated_at_utc": "2026-11-30 13:12:17 UTC",
+  "platform": "win64",
+  "pyinstaller_version": null,
+  "bundle_file_count": 256,
+  "zip_member_count": 256,
+  "bundle_total_bytes": 374015258,
+  "smoke_checks_passed": false,
+  "smoke_summary": {
+    "smoke_help": {
+      "exit_code": 0,
+      "duration_s": 5.69,
+      "passed": true
+    },
+    "smoke_default_safe": {
+      "exit_code": 0,
+      "duration_s": 7.39,
+      "frames_recorded": 8,
+      "preset": "m3_pinch_aware",
+      "intent_mode": "rule",
+      "all_frames_disabled": true,
+      "passed": true
+    },
+    "smoke_learned_canary": {
+      "exit_code": 0,
+      "duration_s": 4.68,
+      "frames_recorded": 8,
+      "arbiter_frames": 8,
+      "bundled_candidate3_sha_verified": true,
+      "all_frames_disabled": true,
+      "passed": true
+    }
+  },
+  "frozen_guardrails": {
+    "default_intent_enabled": false,
+    "default_intent_mode": "rule",
+    "default_shadow_mode": false,
+    "candidate3_sha256_verified": true,
+    "candidate3_expected_sha256": "90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60"
+  },
+  "artifacts": {
+    "release_zip": {
+      "relative_path": "dist/AirControlAI-v1.0.0-rc1-win64.zip",
+      "description": "Distributable Windows x64 standalone release archive (git-ignored)",
+      "bytes": 151638739,
+      "sha256": "d9d91f12ecf2d79483275efc21c07437f35ec11cfbcb679460ae644241bd349c"
+    },
+    "windows_executable": {
+      "relative_path": "dist/AirControlAI/AirControlAI.exe",
+      "description": "PyInstaller 6.22.3 standalone Windows launcher executable (git-ignored)",
+      "bytes": 8167623,
+      "sha256": "8fed438a9df28c5720c9c9cfdc0d20e71cee67b94f5da679fd474e7e30fb0558"
+    },
+    "bundled_candidate3_model": {
+      "relative_path": "dist/AirControlAI/_internal/models/learned_intent_candidate3.json",
+      "description": "Bundled frozen Candidate 3 learned intent weights",
+      "bytes": 2193,
+      "sha256": "90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60"
+    },
+    "bundled_hand_landmarker": {
+      "relative_path": "dist/AirControlAI/_internal/models/hand_landmarker.task",
+      "description": "Bundled MediaPipe HandLandmarker float16 task asset",
+      "bytes": 7819105,
+      "sha256": "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
+    },
+    "repo_candidate3_model": {
+      "relative_path": "models/learned_intent_candidate3.json",
+      "description": "Tracked repository frozen Candidate 3 learned intent weights",
+      "bytes": 2193,
+      "sha256": "90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60"
+    },
+    "repo_reference_calibration": {
+      "relative_path": "configs/reachability_calibration_run3.json",
+      "description": "Tracked 9/9 reachability calibration reference profile",
+      "bytes": 5494,
+      "sha256": "0256e1e0ff2ebecc92be37658897f704950ba08b3eb5c69af13fc1a74997b8ed"
+    },
+    "m6_phase2_acceptance": {
+      "relative_path": "docs/MILESTONE_6_PHASE_2_ACCEPTANCE.md",
+      "description": "Milestone 6 Phase 2 formal paired A/B closure report",
+      "bytes": 28170,
+      "sha256": "bd3a1ae8f5334b18a96f6b958eca9e4a1f5b064767c6c4e26221b116d3354f7c"
+    },
+    "m7_acceptance": {
+      "relative_path": "docs/MILESTONE_7_ACCEPTANCE.md",
+      "description": "Milestone 7 desktop UX & Windows packaging closure report",
+      "bytes": 10059,
+      "sha256": "ba8a4d12b435f95f2f41376b15ea03028cf8784cc49c55b2649c2fc3c3482040"
+    },
+    "m8_acceptance": {
+      "relative_path": "docs/MILESTONE_8_ACCEPTANCE.md",
+      "description": "Milestone 8 6-config ablation & cohort protocol closure report",
+      "bytes": 13695,
+      "sha256": "52773d2f083fd48aa116f1531c88079dc64eb7615cb23fe261a6b64571431fe2"
+    }
+  }
+}

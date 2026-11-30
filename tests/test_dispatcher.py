@@ -1,25 +1,20 @@
 """Integration and unit tests for ActionDispatcher, safety gating, latching, and session recording."""
 
 from pathlib import Path
-import time
 import numpy as np
-import pytest
 
 from aircontrol.control.backend import MouseButton
 from aircontrol.control.coordinator import ControlCoordinator
-from aircontrol.control.dispatcher import ActionDispatcher, ActionEvent
-from aircontrol.control.mapping import CoordinateMapper
+from aircontrol.control.dispatcher import ActionDispatcher
 from aircontrol.control.mock import MockActionBackend
 from aircontrol.core.types import (
     ControlState,
-    FramePacket,
     HandLandmarks,
     LANDMARK_NAMES,
     LandmarkPacket,
     LandmarkPoint,
 )
-from aircontrol.gestures.pinch import PinchDetector, PinchEvent
-from aircontrol.gestures.scroll import ScrollDetector
+from aircontrol.gestures.pinch import PinchEvent
 from aircontrol.recording.session import SessionRecorder
 
 
@@ -146,7 +141,7 @@ def test_tracking_loss_auto_release_during_click():
 
     # Tracking lost on next frame (no hand detected)
     p_lost = create_packet(frame_id=2, has_hand=False)
-    evt_lost = dispatcher.process_frame(p_lost)
+    dispatcher.process_frame(p_lost)
 
     # Must release mouse button
     assert MouseButton.LEFT not in backend.held_buttons

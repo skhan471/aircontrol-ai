@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
 
 import numpy as np
 
@@ -103,7 +102,7 @@ def analyze_session(session_path: Path):
     ended_ids = [te.get("trial_id") for te in trials_ended]
     unique_trial_ids = sorted(list(set(started_ids + ended_ids)))
 
-    print(f"\nTrial Summary:")
+    print("\nTrial Summary:")
     print(f"  Unique Trial IDs:     {len(unique_trial_ids)} ({unique_trial_ids})")
     print(f"  Trials Started:       {len(trials_started)}")
     print(f"  Trials Ended:         {len(trials_ended)}")
@@ -114,7 +113,6 @@ def analyze_session(session_path: Path):
     outcomes = {}
     eventual_successes = 0
     first_attempt_hits = 0
-    total_attempts_recorded = len(attempts)
 
     for te in trials_ended:
         out = te.get("outcome")

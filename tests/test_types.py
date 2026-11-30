@@ -9,7 +9,6 @@ from aircontrol.core.types import (
     LANDMARK_NAMES,
     LandmarkPacket,
     LandmarkPoint,
-    LatencyMetrics,
     Point2D,
     Point3D,
 )

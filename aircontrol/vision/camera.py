@@ -5,7 +5,7 @@ from __future__ import annotations
 import platform
 import threading
 import time
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set
 import cv2
 import numpy as np
 
@@ -116,6 +116,23 @@ class VideoCaptureThread(threading.Thread):
                 _ACTIVE_CAMERA_INDICES.discard(old_index)
             self._restart_event.set()
 
+    def reconfigure(
+        self,
+        new_config: CameraConfig,
+        force_synthetic: Optional[bool] = None,
+    ) -> None:
+        """Update camera resolution, target FPS, exposure, and device index dynamically."""
+        with self._lock:
+            old_index = self.config.device_index
+            self.config = new_config.model_copy(deep=True)
+            if force_synthetic is None:
+                self._force_synthetic = self.config.device_index < 0
+            else:
+                self._force_synthetic = force_synthetic or (self.config.device_index < 0)
+            with _ACTIVE_CAMERAS_LOCK:
+                _ACTIVE_CAMERA_INDICES.discard(old_index)
+            self._restart_event.set()
+
     def _open_camera(self, max_attempts: int = 5, retry_delay_s: float = 0.5) -> bool:
         """Attempt to open physical camera device with bounded retries.
 
@@ -148,8 +165,9 @@ class VideoCaptureThread(threading.Thread):
             if cap.isOpened():
                 # Apply configured FOURCC before resolution and FPS negotiation
                 req_fourcc = (self.config.fourcc or "MJPG").strip().upper()
+                fourcc_fn = getattr(cv2, "VideoWriter_fourcc")
                 if len(req_fourcc) == 4:
-                    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*req_fourcc))
+                    cap.set(cv2.CAP_PROP_FOURCC, fourcc_fn(*req_fourcc))
 
                 # Set dimensions, target FPS, and buffer size
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.config.width)
@@ -161,7 +179,7 @@ class VideoCaptureThread(threading.Thread):
                 # re-enumerates driver media types and silently resets FOURCC to the default YUY2 pin format.
                 # Re-applying CAP_PROP_FOURCC after dimensions and FPS ensures the requested codec (e.g. MJPG) is locked in.
                 if len(req_fourcc) == 4:
-                    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*req_fourcc))
+                    cap.set(cv2.CAP_PROP_FOURCC, fourcc_fn(*req_fourcc))
 
                 # Configure exposure
                 if self.config.exposure is not None:
@@ -277,6 +295,7 @@ class VideoCaptureThread(threading.Thread):
             if self._restart_event.is_set():
                 self._restart_event.clear()
                 self._open_camera()
+                target_interval_s = 1.0 / max(1, self.config.target_fps)
 
             if self.is_synthetic:
                 t_start = time.perf_counter_ns()

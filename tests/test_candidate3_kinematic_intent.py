@@ -14,13 +14,10 @@ Verifies:
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 import time
 import numpy as np
-import pytest
 
-from aircontrol.intent.classifier import IntentState
 from aircontrol.intent.features import TemporalIntentFeatures
 from aircontrol.intent.learned import (
     CANONICAL_INTENT_CLASSES,

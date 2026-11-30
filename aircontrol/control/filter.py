@@ -116,7 +116,7 @@ class OneEuroFilter2D:
             return (0.0, 0.0)
 
         # First sample after initialization or reset
-        if not self.is_initialized:
+        if self._t_prev is None or self._x_prev is None or self._y_prev is None:
             self._x_prev = float(x)
             self._y_prev = float(y)
             self._dx_prev = 0.0

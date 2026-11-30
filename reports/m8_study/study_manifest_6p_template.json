@@ -1,0 +1,1304 @@
+{
+  "schema_version": "1.0",
+  "study_id": "aircontrol_m8_multi_participant",
+  "created_at_utc": "2026-11-29 14:16:43 UTC",
+  "rng_seed": 42,
+  "n_participants": 6,
+  "sessions_per_participant": 2,
+  "zero_pii_certified": true,
+  "candidate3_expected_sha256": "90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60",
+  "balance_summary": {
+    "total_cells": 36,
+    "by_lighting": {
+      "bright_daylight": 12,
+      "dim_room": 12,
+      "backlit_high_contrast": 12
+    },
+    "by_speed": {
+      "slow_deliberate": 18,
+      "fast_ballistic": 18
+    },
+    "by_first_arm": {
+      "rule": 18,
+      "learned_canary": 18
+    },
+    "by_session": {
+      "S1": {
+        "total": 18,
+        "slow_deliberate": 9,
+        "fast_ballistic": 9,
+        "rule_first": 9,
+        "canary_first": 9
+      },
+      "S2": {
+        "total": 18,
+        "slow_deliberate": 9,
+        "fast_ballistic": 9,
+        "rule_first": 9,
+        "canary_first": 9
+      }
+    },
+    "by_lighting_position": {
+      "S1_B1": {
+        "bright_daylight": 2,
+        "dim_room": 2,
+        "backlit_high_contrast": 2
+      },
+      "S1_B2": {
+        "bright_daylight": 2,
+        "dim_room": 2,
+        "backlit_high_contrast": 2
+      },
+      "S1_B3": {
+        "bright_daylight": 2,
+        "dim_room": 2,
+        "backlit_high_contrast": 2
+      },
+      "S2_B1": {
+        "bright_daylight": 2,
+        "dim_room": 2,
+        "backlit_high_contrast": 2
+      },
+      "S2_B2": {
+        "bright_daylight": 2,
+        "dim_room": 2,
+        "backlit_high_contrast": 2
+      },
+      "S2_B3": {
+        "bright_daylight": 2,
+        "dim_room": 2,
+        "backlit_high_contrast": 2
+      }
+    },
+    "by_lighting_x_speed_arm": {
+      "bright_daylight__slow_deliberate": {
+        "total": 6,
+        "rule_first": 3,
+        "canary_first": 3
+      },
+      "bright_daylight__fast_ballistic": {
+        "total": 6,
+        "rule_first": 3,
+        "canary_first": 3
+      },
+      "dim_room__slow_deliberate": {
+        "total": 6,
+        "rule_first": 3,
+        "canary_first": 3
+      },
+      "dim_room__fast_ballistic": {
+        "total": 6,
+        "rule_first": 3,
+        "canary_first": 3
+      },
+      "backlit_high_contrast__slow_deliberate": {
+        "total": 6,
+        "rule_first": 3,
+        "canary_first": 3
+      },
+      "backlit_high_contrast__fast_ballistic": {
+        "total": 6,
+        "rule_first": 3,
+        "canary_first": 3
+      }
+    },
+    "by_participant": {
+      "P01": {
+        "total": 6,
+        "slow_deliberate": 3,
+        "fast_ballistic": 3,
+        "rule_first": 3,
+        "canary_first": 3
+      },
+      "P02": {
+        "total": 6,
+        "slow_deliberate": 3,
+        "fast_ballistic": 3,
+        "rule_first": 3,
+        "canary_first": 3
+      },
+      "P03": {
+        "total": 6,
+        "slow_deliberate": 3,
+        "fast_ballistic": 3,
+        "rule_first": 3,
+        "canary_first": 3
+      },
+      "P04": {
+        "total": 6,
+        "slow_deliberate": 3,
+        "fast_ballistic": 3,
+        "rule_first": 3,
+        "canary_first": 3
+      },
+      "P05": {
+        "total": 6,
+        "slow_deliberate": 3,
+        "fast_ballistic": 3,
+        "rule_first": 3,
+        "canary_first": 3
+      },
+      "P06": {
+        "total": 6,
+        "slow_deliberate": 3,
+        "fast_ballistic": 3,
+        "rule_first": 3,
+        "canary_first": 3
+      }
+    }
+  },
+  "cells": [
+    {
+      "cell_id": "P01_S1_B1",
+      "participant_id": "P01",
+      "session_index": 1,
+      "block_index": 1,
+      "lighting": "bright_daylight",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -6,
+      "calibration_profile": "configs/reachability_calibration_P01.json",
+      "task_seed": 53,
+      "jsonl_path": "logs/m8_study/session_P01_S1_B1_bright_daylight_fast_ballistic_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P01_S1_B1_bright_daylight_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P01_S1_B1_bright_daylight_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P01.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P01.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 53 --record --session-tag P01_S1_B1_bright_daylight_fast_ballistic_rule --output logs/m8_study/session_P01_S1_B1_bright_daylight_fast_ballistic_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P01.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 53 --record --session-tag P01_S1_B1_bright_daylight_fast_ballistic_learned_canary --output logs/m8_study/session_P01_S1_B1_bright_daylight_fast_ballistic_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P01_S1_B2",
+      "participant_id": "P01",
+      "session_index": 1,
+      "block_index": 2,
+      "lighting": "dim_room",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -4,
+      "calibration_profile": "configs/reachability_calibration_P01.json",
+      "task_seed": 54,
+      "jsonl_path": "logs/m8_study/session_P01_S1_B2_dim_room_fast_ballistic_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P01_S1_B2_dim_room_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P01_S1_B2_dim_room_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P01.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P01.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 54 --record --session-tag P01_S1_B2_dim_room_fast_ballistic_learned_canary --output logs/m8_study/session_P01_S1_B2_dim_room_fast_ballistic_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P01.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 54 --record --session-tag P01_S1_B2_dim_room_fast_ballistic_rule --output logs/m8_study/session_P01_S1_B2_dim_room_fast_ballistic_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P01_S1_B3",
+      "participant_id": "P01",
+      "session_index": 1,
+      "block_index": 3,
+      "lighting": "backlit_high_contrast",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -5,
+      "calibration_profile": "configs/reachability_calibration_P01.json",
+      "task_seed": 55,
+      "jsonl_path": "logs/m8_study/session_P01_S1_B3_backlit_high_contrast_slow_deliberate_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P01_S1_B3_backlit_high_contrast_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P01_S1_B3_backlit_high_contrast_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P01.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P01.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 55 --record --session-tag P01_S1_B3_backlit_high_contrast_slow_deliberate_learned_canary --output logs/m8_study/session_P01_S1_B3_backlit_high_contrast_slow_deliberate_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P01.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 55 --record --session-tag P01_S1_B3_backlit_high_contrast_slow_deliberate_rule --output logs/m8_study/session_P01_S1_B3_backlit_high_contrast_slow_deliberate_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P01_S2_B1",
+      "participant_id": "P01",
+      "session_index": 2,
+      "block_index": 1,
+      "lighting": "backlit_high_contrast",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -5,
+      "calibration_profile": "configs/reachability_calibration_P01.json",
+      "task_seed": 63,
+      "jsonl_path": "logs/m8_study/session_P01_S2_B1_backlit_high_contrast_fast_ballistic_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P01_S2_B1_backlit_high_contrast_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P01_S2_B1_backlit_high_contrast_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P01.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P01.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 63 --record --session-tag P01_S2_B1_backlit_high_contrast_fast_ballistic_rule --output logs/m8_study/session_P01_S2_B1_backlit_high_contrast_fast_ballistic_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P01.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 63 --record --session-tag P01_S2_B1_backlit_high_contrast_fast_ballistic_learned_canary --output logs/m8_study/session_P01_S2_B1_backlit_high_contrast_fast_ballistic_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P01_S2_B2",
+      "participant_id": "P01",
+      "session_index": 2,
+      "block_index": 2,
+      "lighting": "dim_room",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -4,
+      "calibration_profile": "configs/reachability_calibration_P01.json",
+      "task_seed": 64,
+      "jsonl_path": "logs/m8_study/session_P01_S2_B2_dim_room_slow_deliberate_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P01_S2_B2_dim_room_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P01_S2_B2_dim_room_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P01.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P01.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 64 --record --session-tag P01_S2_B2_dim_room_slow_deliberate_learned_canary --output logs/m8_study/session_P01_S2_B2_dim_room_slow_deliberate_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P01.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 64 --record --session-tag P01_S2_B2_dim_room_slow_deliberate_rule --output logs/m8_study/session_P01_S2_B2_dim_room_slow_deliberate_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P01_S2_B3",
+      "participant_id": "P01",
+      "session_index": 2,
+      "block_index": 3,
+      "lighting": "bright_daylight",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -6,
+      "calibration_profile": "configs/reachability_calibration_P01.json",
+      "task_seed": 65,
+      "jsonl_path": "logs/m8_study/session_P01_S2_B3_bright_daylight_slow_deliberate_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P01_S2_B3_bright_daylight_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P01_S2_B3_bright_daylight_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P01.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P01.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 65 --record --session-tag P01_S2_B3_bright_daylight_slow_deliberate_rule --output logs/m8_study/session_P01_S2_B3_bright_daylight_slow_deliberate_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P01.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 65 --record --session-tag P01_S2_B3_bright_daylight_slow_deliberate_learned_canary --output logs/m8_study/session_P01_S2_B3_bright_daylight_slow_deliberate_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P02_S1_B1",
+      "participant_id": "P02",
+      "session_index": 1,
+      "block_index": 1,
+      "lighting": "backlit_high_contrast",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -5,
+      "calibration_profile": "configs/reachability_calibration_P02.json",
+      "task_seed": 153,
+      "jsonl_path": "logs/m8_study/session_P02_S1_B1_backlit_high_contrast_fast_ballistic_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P02_S1_B1_backlit_high_contrast_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P02_S1_B1_backlit_high_contrast_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P02.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P02.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 153 --record --session-tag P02_S1_B1_backlit_high_contrast_fast_ballistic_rule --output logs/m8_study/session_P02_S1_B1_backlit_high_contrast_fast_ballistic_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P02.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 153 --record --session-tag P02_S1_B1_backlit_high_contrast_fast_ballistic_learned_canary --output logs/m8_study/session_P02_S1_B1_backlit_high_contrast_fast_ballistic_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P02_S1_B2",
+      "participant_id": "P02",
+      "session_index": 1,
+      "block_index": 2,
+      "lighting": "bright_daylight",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -6,
+      "calibration_profile": "configs/reachability_calibration_P02.json",
+      "task_seed": 154,
+      "jsonl_path": "logs/m8_study/session_P02_S1_B2_bright_daylight_fast_ballistic_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P02_S1_B2_bright_daylight_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P02_S1_B2_bright_daylight_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P02.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P02.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 154 --record --session-tag P02_S1_B2_bright_daylight_fast_ballistic_learned_canary --output logs/m8_study/session_P02_S1_B2_bright_daylight_fast_ballistic_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P02.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 154 --record --session-tag P02_S1_B2_bright_daylight_fast_ballistic_rule --output logs/m8_study/session_P02_S1_B2_bright_daylight_fast_ballistic_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P02_S1_B3",
+      "participant_id": "P02",
+      "session_index": 1,
+      "block_index": 3,
+      "lighting": "dim_room",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -4,
+      "calibration_profile": "configs/reachability_calibration_P02.json",
+      "task_seed": 155,
+      "jsonl_path": "logs/m8_study/session_P02_S1_B3_dim_room_slow_deliberate_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P02_S1_B3_dim_room_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P02_S1_B3_dim_room_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P02.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P02.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 155 --record --session-tag P02_S1_B3_dim_room_slow_deliberate_rule --output logs/m8_study/session_P02_S1_B3_dim_room_slow_deliberate_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P02.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 155 --record --session-tag P02_S1_B3_dim_room_slow_deliberate_learned_canary --output logs/m8_study/session_P02_S1_B3_dim_room_slow_deliberate_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P02_S2_B1",
+      "participant_id": "P02",
+      "session_index": 2,
+      "block_index": 1,
+      "lighting": "dim_room",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -4,
+      "calibration_profile": "configs/reachability_calibration_P02.json",
+      "task_seed": 163,
+      "jsonl_path": "logs/m8_study/session_P02_S2_B1_dim_room_fast_ballistic_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P02_S2_B1_dim_room_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P02_S2_B1_dim_room_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P02.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P02.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 163 --record --session-tag P02_S2_B1_dim_room_fast_ballistic_learned_canary --output logs/m8_study/session_P02_S2_B1_dim_room_fast_ballistic_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P02.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 163 --record --session-tag P02_S2_B1_dim_room_fast_ballistic_rule --output logs/m8_study/session_P02_S2_B1_dim_room_fast_ballistic_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P02_S2_B2",
+      "participant_id": "P02",
+      "session_index": 2,
+      "block_index": 2,
+      "lighting": "bright_daylight",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -6,
+      "calibration_profile": "configs/reachability_calibration_P02.json",
+      "task_seed": 164,
+      "jsonl_path": "logs/m8_study/session_P02_S2_B2_bright_daylight_slow_deliberate_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P02_S2_B2_bright_daylight_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P02_S2_B2_bright_daylight_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P02.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P02.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 164 --record --session-tag P02_S2_B2_bright_daylight_slow_deliberate_rule --output logs/m8_study/session_P02_S2_B2_bright_daylight_slow_deliberate_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P02.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 164 --record --session-tag P02_S2_B2_bright_daylight_slow_deliberate_learned_canary --output logs/m8_study/session_P02_S2_B2_bright_daylight_slow_deliberate_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P02_S2_B3",
+      "participant_id": "P02",
+      "session_index": 2,
+      "block_index": 3,
+      "lighting": "backlit_high_contrast",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -5,
+      "calibration_profile": "configs/reachability_calibration_P02.json",
+      "task_seed": 165,
+      "jsonl_path": "logs/m8_study/session_P02_S2_B3_backlit_high_contrast_slow_deliberate_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P02_S2_B3_backlit_high_contrast_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P02_S2_B3_backlit_high_contrast_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P02.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P02.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 165 --record --session-tag P02_S2_B3_backlit_high_contrast_slow_deliberate_learned_canary --output logs/m8_study/session_P02_S2_B3_backlit_high_contrast_slow_deliberate_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P02.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 165 --record --session-tag P02_S2_B3_backlit_high_contrast_slow_deliberate_rule --output logs/m8_study/session_P02_S2_B3_backlit_high_contrast_slow_deliberate_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P03_S1_B1",
+      "participant_id": "P03",
+      "session_index": 1,
+      "block_index": 1,
+      "lighting": "backlit_high_contrast",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -5,
+      "calibration_profile": "configs/reachability_calibration_P03.json",
+      "task_seed": 253,
+      "jsonl_path": "logs/m8_study/session_P03_S1_B1_backlit_high_contrast_slow_deliberate_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P03_S1_B1_backlit_high_contrast_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P03_S1_B1_backlit_high_contrast_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P03.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P03.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 253 --record --session-tag P03_S1_B1_backlit_high_contrast_slow_deliberate_rule --output logs/m8_study/session_P03_S1_B1_backlit_high_contrast_slow_deliberate_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P03.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 253 --record --session-tag P03_S1_B1_backlit_high_contrast_slow_deliberate_learned_canary --output logs/m8_study/session_P03_S1_B1_backlit_high_contrast_slow_deliberate_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P03_S1_B2",
+      "participant_id": "P03",
+      "session_index": 1,
+      "block_index": 2,
+      "lighting": "bright_daylight",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -6,
+      "calibration_profile": "configs/reachability_calibration_P03.json",
+      "task_seed": 254,
+      "jsonl_path": "logs/m8_study/session_P03_S1_B2_bright_daylight_slow_deliberate_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P03_S1_B2_bright_daylight_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P03_S1_B2_bright_daylight_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P03.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P03.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 254 --record --session-tag P03_S1_B2_bright_daylight_slow_deliberate_learned_canary --output logs/m8_study/session_P03_S1_B2_bright_daylight_slow_deliberate_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P03.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 254 --record --session-tag P03_S1_B2_bright_daylight_slow_deliberate_rule --output logs/m8_study/session_P03_S1_B2_bright_daylight_slow_deliberate_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P03_S1_B3",
+      "participant_id": "P03",
+      "session_index": 1,
+      "block_index": 3,
+      "lighting": "dim_room",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -4,
+      "calibration_profile": "configs/reachability_calibration_P03.json",
+      "task_seed": 255,
+      "jsonl_path": "logs/m8_study/session_P03_S1_B3_dim_room_fast_ballistic_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P03_S1_B3_dim_room_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P03_S1_B3_dim_room_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P03.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P03.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 255 --record --session-tag P03_S1_B3_dim_room_fast_ballistic_rule --output logs/m8_study/session_P03_S1_B3_dim_room_fast_ballistic_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P03.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 255 --record --session-tag P03_S1_B3_dim_room_fast_ballistic_learned_canary --output logs/m8_study/session_P03_S1_B3_dim_room_fast_ballistic_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P03_S2_B1",
+      "participant_id": "P03",
+      "session_index": 2,
+      "block_index": 1,
+      "lighting": "dim_room",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -4,
+      "calibration_profile": "configs/reachability_calibration_P03.json",
+      "task_seed": 263,
+      "jsonl_path": "logs/m8_study/session_P03_S2_B1_dim_room_slow_deliberate_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P03_S2_B1_dim_room_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P03_S2_B1_dim_room_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P03.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P03.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 263 --record --session-tag P03_S2_B1_dim_room_slow_deliberate_rule --output logs/m8_study/session_P03_S2_B1_dim_room_slow_deliberate_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P03.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 263 --record --session-tag P03_S2_B1_dim_room_slow_deliberate_learned_canary --output logs/m8_study/session_P03_S2_B1_dim_room_slow_deliberate_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P03_S2_B2",
+      "participant_id": "P03",
+      "session_index": 2,
+      "block_index": 2,
+      "lighting": "bright_daylight",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -6,
+      "calibration_profile": "configs/reachability_calibration_P03.json",
+      "task_seed": 264,
+      "jsonl_path": "logs/m8_study/session_P03_S2_B2_bright_daylight_fast_ballistic_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P03_S2_B2_bright_daylight_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P03_S2_B2_bright_daylight_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P03.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P03.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 264 --record --session-tag P03_S2_B2_bright_daylight_fast_ballistic_learned_canary --output logs/m8_study/session_P03_S2_B2_bright_daylight_fast_ballistic_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P03.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 264 --record --session-tag P03_S2_B2_bright_daylight_fast_ballistic_rule --output logs/m8_study/session_P03_S2_B2_bright_daylight_fast_ballistic_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P03_S2_B3",
+      "participant_id": "P03",
+      "session_index": 2,
+      "block_index": 3,
+      "lighting": "backlit_high_contrast",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -5,
+      "calibration_profile": "configs/reachability_calibration_P03.json",
+      "task_seed": 265,
+      "jsonl_path": "logs/m8_study/session_P03_S2_B3_backlit_high_contrast_fast_ballistic_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P03_S2_B3_backlit_high_contrast_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P03_S2_B3_backlit_high_contrast_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P03.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P03.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 265 --record --session-tag P03_S2_B3_backlit_high_contrast_fast_ballistic_learned_canary --output logs/m8_study/session_P03_S2_B3_backlit_high_contrast_fast_ballistic_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P03.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 265 --record --session-tag P03_S2_B3_backlit_high_contrast_fast_ballistic_rule --output logs/m8_study/session_P03_S2_B3_backlit_high_contrast_fast_ballistic_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P04_S1_B1",
+      "participant_id": "P04",
+      "session_index": 1,
+      "block_index": 1,
+      "lighting": "dim_room",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -4,
+      "calibration_profile": "configs/reachability_calibration_P04.json",
+      "task_seed": 353,
+      "jsonl_path": "logs/m8_study/session_P04_S1_B1_dim_room_slow_deliberate_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P04_S1_B1_dim_room_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P04_S1_B1_dim_room_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P04.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P04.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 353 --record --session-tag P04_S1_B1_dim_room_slow_deliberate_learned_canary --output logs/m8_study/session_P04_S1_B1_dim_room_slow_deliberate_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P04.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 353 --record --session-tag P04_S1_B1_dim_room_slow_deliberate_rule --output logs/m8_study/session_P04_S1_B1_dim_room_slow_deliberate_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P04_S1_B2",
+      "participant_id": "P04",
+      "session_index": 1,
+      "block_index": 2,
+      "lighting": "backlit_high_contrast",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -5,
+      "calibration_profile": "configs/reachability_calibration_P04.json",
+      "task_seed": 354,
+      "jsonl_path": "logs/m8_study/session_P04_S1_B2_backlit_high_contrast_fast_ballistic_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P04_S1_B2_backlit_high_contrast_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P04_S1_B2_backlit_high_contrast_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P04.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P04.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 354 --record --session-tag P04_S1_B2_backlit_high_contrast_fast_ballistic_learned_canary --output logs/m8_study/session_P04_S1_B2_backlit_high_contrast_fast_ballistic_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P04.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 354 --record --session-tag P04_S1_B2_backlit_high_contrast_fast_ballistic_rule --output logs/m8_study/session_P04_S1_B2_backlit_high_contrast_fast_ballistic_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P04_S1_B3",
+      "participant_id": "P04",
+      "session_index": 1,
+      "block_index": 3,
+      "lighting": "bright_daylight",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -6,
+      "calibration_profile": "configs/reachability_calibration_P04.json",
+      "task_seed": 355,
+      "jsonl_path": "logs/m8_study/session_P04_S1_B3_bright_daylight_fast_ballistic_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P04_S1_B3_bright_daylight_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P04_S1_B3_bright_daylight_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P04.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P04.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 355 --record --session-tag P04_S1_B3_bright_daylight_fast_ballistic_rule --output logs/m8_study/session_P04_S1_B3_bright_daylight_fast_ballistic_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P04.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 355 --record --session-tag P04_S1_B3_bright_daylight_fast_ballistic_learned_canary --output logs/m8_study/session_P04_S1_B3_bright_daylight_fast_ballistic_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P04_S2_B1",
+      "participant_id": "P04",
+      "session_index": 2,
+      "block_index": 1,
+      "lighting": "bright_daylight",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -6,
+      "calibration_profile": "configs/reachability_calibration_P04.json",
+      "task_seed": 363,
+      "jsonl_path": "logs/m8_study/session_P04_S2_B1_bright_daylight_slow_deliberate_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P04_S2_B1_bright_daylight_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P04_S2_B1_bright_daylight_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P04.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P04.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 363 --record --session-tag P04_S2_B1_bright_daylight_slow_deliberate_learned_canary --output logs/m8_study/session_P04_S2_B1_bright_daylight_slow_deliberate_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P04.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 363 --record --session-tag P04_S2_B1_bright_daylight_slow_deliberate_rule --output logs/m8_study/session_P04_S2_B1_bright_daylight_slow_deliberate_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P04_S2_B2",
+      "participant_id": "P04",
+      "session_index": 2,
+      "block_index": 2,
+      "lighting": "backlit_high_contrast",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -5,
+      "calibration_profile": "configs/reachability_calibration_P04.json",
+      "task_seed": 364,
+      "jsonl_path": "logs/m8_study/session_P04_S2_B2_backlit_high_contrast_slow_deliberate_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P04_S2_B2_backlit_high_contrast_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P04_S2_B2_backlit_high_contrast_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P04.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P04.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 364 --record --session-tag P04_S2_B2_backlit_high_contrast_slow_deliberate_rule --output logs/m8_study/session_P04_S2_B2_backlit_high_contrast_slow_deliberate_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P04.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 364 --record --session-tag P04_S2_B2_backlit_high_contrast_slow_deliberate_learned_canary --output logs/m8_study/session_P04_S2_B2_backlit_high_contrast_slow_deliberate_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P04_S2_B3",
+      "participant_id": "P04",
+      "session_index": 2,
+      "block_index": 3,
+      "lighting": "dim_room",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -4,
+      "calibration_profile": "configs/reachability_calibration_P04.json",
+      "task_seed": 365,
+      "jsonl_path": "logs/m8_study/session_P04_S2_B3_dim_room_fast_ballistic_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P04_S2_B3_dim_room_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P04_S2_B3_dim_room_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P04.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P04.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 365 --record --session-tag P04_S2_B3_dim_room_fast_ballistic_rule --output logs/m8_study/session_P04_S2_B3_dim_room_fast_ballistic_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P04.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 365 --record --session-tag P04_S2_B3_dim_room_fast_ballistic_learned_canary --output logs/m8_study/session_P04_S2_B3_dim_room_fast_ballistic_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P05_S1_B1",
+      "participant_id": "P05",
+      "session_index": 1,
+      "block_index": 1,
+      "lighting": "dim_room",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -4,
+      "calibration_profile": "configs/reachability_calibration_P05.json",
+      "task_seed": 453,
+      "jsonl_path": "logs/m8_study/session_P05_S1_B1_dim_room_fast_ballistic_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P05_S1_B1_dim_room_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P05_S1_B1_dim_room_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P05.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P05.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 453 --record --session-tag P05_S1_B1_dim_room_fast_ballistic_learned_canary --output logs/m8_study/session_P05_S1_B1_dim_room_fast_ballistic_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P05.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 453 --record --session-tag P05_S1_B1_dim_room_fast_ballistic_rule --output logs/m8_study/session_P05_S1_B1_dim_room_fast_ballistic_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P05_S1_B2",
+      "participant_id": "P05",
+      "session_index": 1,
+      "block_index": 2,
+      "lighting": "backlit_high_contrast",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -5,
+      "calibration_profile": "configs/reachability_calibration_P05.json",
+      "task_seed": 454,
+      "jsonl_path": "logs/m8_study/session_P05_S1_B2_backlit_high_contrast_slow_deliberate_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P05_S1_B2_backlit_high_contrast_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P05_S1_B2_backlit_high_contrast_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P05.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P05.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 454 --record --session-tag P05_S1_B2_backlit_high_contrast_slow_deliberate_rule --output logs/m8_study/session_P05_S1_B2_backlit_high_contrast_slow_deliberate_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P05.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 454 --record --session-tag P05_S1_B2_backlit_high_contrast_slow_deliberate_learned_canary --output logs/m8_study/session_P05_S1_B2_backlit_high_contrast_slow_deliberate_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P05_S1_B3",
+      "participant_id": "P05",
+      "session_index": 1,
+      "block_index": 3,
+      "lighting": "bright_daylight",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -6,
+      "calibration_profile": "configs/reachability_calibration_P05.json",
+      "task_seed": 455,
+      "jsonl_path": "logs/m8_study/session_P05_S1_B3_bright_daylight_slow_deliberate_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P05_S1_B3_bright_daylight_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P05_S1_B3_bright_daylight_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P05.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P05.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 455 --record --session-tag P05_S1_B3_bright_daylight_slow_deliberate_learned_canary --output logs/m8_study/session_P05_S1_B3_bright_daylight_slow_deliberate_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P05.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 455 --record --session-tag P05_S1_B3_bright_daylight_slow_deliberate_rule --output logs/m8_study/session_P05_S1_B3_bright_daylight_slow_deliberate_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P05_S2_B1",
+      "participant_id": "P05",
+      "session_index": 2,
+      "block_index": 1,
+      "lighting": "bright_daylight",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -6,
+      "calibration_profile": "configs/reachability_calibration_P05.json",
+      "task_seed": 463,
+      "jsonl_path": "logs/m8_study/session_P05_S2_B1_bright_daylight_fast_ballistic_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P05_S2_B1_bright_daylight_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P05_S2_B1_bright_daylight_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P05.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P05.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 463 --record --session-tag P05_S2_B1_bright_daylight_fast_ballistic_rule --output logs/m8_study/session_P05_S2_B1_bright_daylight_fast_ballistic_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P05.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 463 --record --session-tag P05_S2_B1_bright_daylight_fast_ballistic_learned_canary --output logs/m8_study/session_P05_S2_B1_bright_daylight_fast_ballistic_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P05_S2_B2",
+      "participant_id": "P05",
+      "session_index": 2,
+      "block_index": 2,
+      "lighting": "backlit_high_contrast",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -5,
+      "calibration_profile": "configs/reachability_calibration_P05.json",
+      "task_seed": 464,
+      "jsonl_path": "logs/m8_study/session_P05_S2_B2_backlit_high_contrast_fast_ballistic_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P05_S2_B2_backlit_high_contrast_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P05_S2_B2_backlit_high_contrast_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P05.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P05.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 464 --record --session-tag P05_S2_B2_backlit_high_contrast_fast_ballistic_learned_canary --output logs/m8_study/session_P05_S2_B2_backlit_high_contrast_fast_ballistic_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P05.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 464 --record --session-tag P05_S2_B2_backlit_high_contrast_fast_ballistic_rule --output logs/m8_study/session_P05_S2_B2_backlit_high_contrast_fast_ballistic_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P05_S2_B3",
+      "participant_id": "P05",
+      "session_index": 2,
+      "block_index": 3,
+      "lighting": "dim_room",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -4,
+      "calibration_profile": "configs/reachability_calibration_P05.json",
+      "task_seed": 465,
+      "jsonl_path": "logs/m8_study/session_P05_S2_B3_dim_room_slow_deliberate_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P05_S2_B3_dim_room_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P05_S2_B3_dim_room_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P05.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P05.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 465 --record --session-tag P05_S2_B3_dim_room_slow_deliberate_rule --output logs/m8_study/session_P05_S2_B3_dim_room_slow_deliberate_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P05.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 465 --record --session-tag P05_S2_B3_dim_room_slow_deliberate_learned_canary --output logs/m8_study/session_P05_S2_B3_dim_room_slow_deliberate_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P06_S1_B1",
+      "participant_id": "P06",
+      "session_index": 1,
+      "block_index": 1,
+      "lighting": "bright_daylight",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -6,
+      "calibration_profile": "configs/reachability_calibration_P06.json",
+      "task_seed": 553,
+      "jsonl_path": "logs/m8_study/session_P06_S1_B1_bright_daylight_slow_deliberate_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P06_S1_B1_bright_daylight_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P06_S1_B1_bright_daylight_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P06.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P06.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 553 --record --session-tag P06_S1_B1_bright_daylight_slow_deliberate_rule --output logs/m8_study/session_P06_S1_B1_bright_daylight_slow_deliberate_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P06.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 553 --record --session-tag P06_S1_B1_bright_daylight_slow_deliberate_learned_canary --output logs/m8_study/session_P06_S1_B1_bright_daylight_slow_deliberate_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P06_S1_B2",
+      "participant_id": "P06",
+      "session_index": 1,
+      "block_index": 2,
+      "lighting": "dim_room",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -4,
+      "calibration_profile": "configs/reachability_calibration_P06.json",
+      "task_seed": 554,
+      "jsonl_path": "logs/m8_study/session_P06_S1_B2_dim_room_slow_deliberate_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P06_S1_B2_dim_room_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P06_S1_B2_dim_room_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P06.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P06.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 554 --record --session-tag P06_S1_B2_dim_room_slow_deliberate_learned_canary --output logs/m8_study/session_P06_S1_B2_dim_room_slow_deliberate_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P06.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 554 --record --session-tag P06_S1_B2_dim_room_slow_deliberate_rule --output logs/m8_study/session_P06_S1_B2_dim_room_slow_deliberate_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P06_S1_B3",
+      "participant_id": "P06",
+      "session_index": 1,
+      "block_index": 3,
+      "lighting": "backlit_high_contrast",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -5,
+      "calibration_profile": "configs/reachability_calibration_P06.json",
+      "task_seed": 555,
+      "jsonl_path": "logs/m8_study/session_P06_S1_B3_backlit_high_contrast_fast_ballistic_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P06_S1_B3_backlit_high_contrast_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P06_S1_B3_backlit_high_contrast_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P06.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P06.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 555 --record --session-tag P06_S1_B3_backlit_high_contrast_fast_ballistic_rule --output logs/m8_study/session_P06_S1_B3_backlit_high_contrast_fast_ballistic_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P06.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 555 --record --session-tag P06_S1_B3_backlit_high_contrast_fast_ballistic_learned_canary --output logs/m8_study/session_P06_S1_B3_backlit_high_contrast_fast_ballistic_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P06_S2_B1",
+      "participant_id": "P06",
+      "session_index": 2,
+      "block_index": 1,
+      "lighting": "backlit_high_contrast",
+      "speed": "slow_deliberate",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -5,
+      "calibration_profile": "configs/reachability_calibration_P06.json",
+      "task_seed": 563,
+      "jsonl_path": "logs/m8_study/session_P06_S2_B1_backlit_high_contrast_slow_deliberate_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P06_S2_B1_backlit_high_contrast_slow_deliberate_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P06_S2_B1_backlit_high_contrast_slow_deliberate_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P06.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P06.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 563 --record --session-tag P06_S2_B1_backlit_high_contrast_slow_deliberate_learned_canary --output logs/m8_study/session_P06_S2_B1_backlit_high_contrast_slow_deliberate_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P06.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -5 --queue-size 3 --task-mode ALL --task-seed 563 --record --session-tag P06_S2_B1_backlit_high_contrast_slow_deliberate_rule --output logs/m8_study/session_P06_S2_B1_backlit_high_contrast_slow_deliberate_rule.jsonl"
+      }
+    },
+    {
+      "cell_id": "P06_S2_B2",
+      "participant_id": "P06",
+      "session_index": 2,
+      "block_index": 2,
+      "lighting": "dim_room",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "rule",
+        "learned_canary"
+      ],
+      "exposure_setting": -4,
+      "calibration_profile": "configs/reachability_calibration_P06.json",
+      "task_seed": 564,
+      "jsonl_path": "logs/m8_study/session_P06_S2_B2_dim_room_fast_ballistic_rule.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P06_S2_B2_dim_room_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P06_S2_B2_dim_room_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P06.json",
+        "arm_1_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P06.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 564 --record --session-tag P06_S2_B2_dim_room_fast_ballistic_rule --output logs/m8_study/session_P06_S2_B2_dim_room_fast_ballistic_rule.jsonl",
+        "arm_2_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P06.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -4 --queue-size 3 --task-mode ALL --task-seed 564 --record --session-tag P06_S2_B2_dim_room_fast_ballistic_learned_canary --output logs/m8_study/session_P06_S2_B2_dim_room_fast_ballistic_learned_canary.jsonl"
+      }
+    },
+    {
+      "cell_id": "P06_S2_B3",
+      "participant_id": "P06",
+      "session_index": 2,
+      "block_index": 3,
+      "lighting": "bright_daylight",
+      "speed": "fast_ballistic",
+      "arm_order": [
+        "learned_canary",
+        "rule"
+      ],
+      "exposure_setting": -6,
+      "calibration_profile": "configs/reachability_calibration_P06.json",
+      "task_seed": 565,
+      "jsonl_path": "logs/m8_study/session_P06_S2_B3_bright_daylight_fast_ballistic_learned_canary.jsonl",
+      "sha256": null,
+      "arm_jsonl_paths": {
+        "rule": "logs/m8_study/session_P06_S2_B3_bright_daylight_fast_ballistic_rule.jsonl",
+        "learned_canary": "logs/m8_study/session_P06_S2_B3_bright_daylight_fast_ballistic_learned_canary.jsonl"
+      },
+      "arm_sha256s": {
+        "rule": null,
+        "learned_canary": null
+      },
+      "status": "pending",
+      "exclusion_reason": null,
+      "cli_commands": {
+        "calibration_preflight": ".venv\\Scripts\\python.exe scripts/calibrate_reachability.py --live --preset m4_calibrated --camera 0 --output configs/reachability_calibration_P06.json",
+        "arm_1_learned_canary": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode learned_canary --calibration-file configs/reachability_calibration_P06.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 565 --record --session-tag P06_S2_B3_bright_daylight_fast_ballistic_learned_canary --output logs/m8_study/session_P06_S2_B3_bright_daylight_fast_ballistic_learned_canary.jsonl",
+        "arm_2_rule": ".venv\\Scripts\\python.exe -m aircontrol.main --ignore-user-settings --require-ac-perf --preset m4_calibrated --intent-mode rule --calibration-file configs/reachability_calibration_P06.json --camera 0 --width 640 --height 480 --fps 30 --fourcc MJPG --exposure -6 --queue-size 3 --task-mode ALL --task-seed 565 --record --session-tag P06_S2_B3_bright_daylight_fast_ballistic_rule --output logs/m8_study/session_P06_S2_B3_bright_daylight_fast_ballistic_rule.jsonl"
+      }
+    }
+  ]
+}

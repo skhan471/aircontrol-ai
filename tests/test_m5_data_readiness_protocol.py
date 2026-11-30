@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import tempfile
 import numpy as np
 import pytest
 
@@ -356,8 +355,7 @@ def test_macro_f1_mathematical_consistency_and_per_class_average():
     2. Macro-F1 = mean([F1_stationary, F1_moving, F1_gesture_transition]).
     3. No denominator distortion or label ordering divergence.
     """
-    from aircontrol.intent.learned import CANONICAL_INTENT_CLASSES, compute_macro_f1
-    import numpy as np
+    from aircontrol.intent.learned import compute_macro_f1
 
     # Synthetic reference set
     y_true = ["STATIONARY"] * 50 + ["MOVING"] * 200 + ["GESTURE_TRANSITION"] * 30
@@ -384,8 +382,7 @@ def test_macro_f1_mathematical_consistency_and_per_class_average():
 def test_serialized_intent_model_held_out_metrics_numerical_audit():
     """Verify that serialized model metrics on held-out test sessions exactly match audited reference values."""
     from scripts.train_intent_model import _extract_session_dataset
-    from aircontrol.intent.learned import CANONICAL_INTENT_CLASSES, NumpyLogisticIntentClassifier, compute_macro_f1
-    import numpy as np
+    from aircontrol.intent.learned import NumpyLogisticIntentClassifier, compute_macro_f1
 
     model_path = Path("models/learned_intent_logistic.json")
     if not model_path.exists():

@@ -11,11 +11,9 @@ Verifies:
 import json
 import math
 from pathlib import Path
-from typing import List, Tuple
 
 import pytest
 
-from aircontrol.control.backend import MouseButton
 from aircontrol.control.coordinator import ControlCoordinator, ControlState
 from aircontrol.control.dispatcher import ActionDispatcher
 from aircontrol.control.filter import OneEuroFilter2D
@@ -23,7 +21,7 @@ from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.control.mock import MockActionBackend
 from aircontrol.core.config import AppConfig
 from aircontrol.evaluation.tasks import InteractionTaskRunner
-from aircontrol.gestures.pinch import PinchDetector, PinchEvent
+from aircontrol.gestures.pinch import PinchDetector
 from aircontrol.recording.replay import DeterministicReplayer
 from scripts.evaluate_ablation import make_synthetic_packet
 

@@ -9,22 +9,21 @@ Measures:
 from __future__ import annotations
 
 import argparse
-import collections
 import json
 import logging
 from pathlib import Path
 import sys
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
 from aircontrol.control.mock import MockActionBackend
-from aircontrol.control.coordinator import ControlCoordinator, ControlState
-from aircontrol.control.dispatcher import ActionDispatcher, ActionEvent
+from aircontrol.control.coordinator import ControlCoordinator
+from aircontrol.control.dispatcher import ActionDispatcher
 from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.core.config import AppConfig
-from aircontrol.gestures.pinch import PinchDetector, PinchEvent
+from aircontrol.gestures.pinch import PinchDetector
 from aircontrol.gestures.scroll import ScrollDetector
 from aircontrol.intent.classifier import RuleBasedIntentClassifier
 from aircontrol.intent.shadow import (

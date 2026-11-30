@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from aircontrol.core.logger import get_logger
@@ -639,6 +639,7 @@ class InteractionTaskRunner:
 
         # Controlled diagnostic mode evaluation (Milestone 4.4.3.4)
         diagnostic_succeeded = False
+        selection_outcome: Optional[str] = None
         if trial.task_name == "DIAGNOSTIC_HOVER":
             if trial.total_time_in_target_s >= 3.0 and trial.outcome is None:
                 trial.outcome = "SUCCESS"

@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 import numpy as np
 import pytest
 
-from aircontrol.control.backend import MouseButton
 from aircontrol.control.coordinator import ControlCoordinator
-from aircontrol.control.dispatcher import ActionDispatcher, ActionEvent
+from aircontrol.control.dispatcher import ActionDispatcher
 from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.control.mock import MockActionBackend
 from aircontrol.core.config import AppConfig
@@ -19,14 +18,11 @@ from aircontrol.core.types import (
     HandLandmarks,
     LANDMARK_NAMES,
     LandmarkPoint,
-    LandmarkPacket,
-    Point2D,
     Point3D,
 )
 from aircontrol.evaluation.tasks import (
     InteractionTaskRunner,
     calculate_stationary_jitter_audit,
-    validate_session_trial_sequence,
 )
 from aircontrol.gestures.dwell import DwellDetector
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent
@@ -463,6 +459,10 @@ def test_multi_monitor_and_dpi_with_pinch_lock() -> None:
 # 9. Frozen Baseline Replay Preservation
 # ============================================================================
 
+@pytest.mark.skipif(
+    not Path("logs/session_20261019_185033.jsonl").is_file(),
+    reason="Git-ignored local M3 physical baseline log not present in clean checkout",
+)
 def test_frozen_baseline_replay_preserved() -> None:
     """Verify that m3_pinch_aware replay determinism is 100.0% preserved."""
     replayer = DeterministicReplayer(preset="m3_pinch_aware")

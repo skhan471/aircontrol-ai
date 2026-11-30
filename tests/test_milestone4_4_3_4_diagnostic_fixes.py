@@ -267,18 +267,33 @@ class TestSessionRecorderCollisionResolution:
 class TestDiagnosticArtifactsPreservation:
     """Verify bit-level preservation of session_diagnostic_central_run1.jsonl."""
 
+    @pytest.mark.skipif(
+        not Path("logs/session_diagnostic_central_run1.jsonl").is_file(),
+        reason="Git-ignored local diagnostic run1 log not present in clean checkout",
+    )
     def test_diagnostic_run1_sha256(self):
         p = Path("logs/session_diagnostic_central_run1.jsonl")
         assert p.is_file()
         h = hashlib.sha256(p.read_bytes()).hexdigest()
         assert h == "f9e1e423641fe988698da39815f02a705570719bdd8fcbe1c1db4020d263defb"
 
+    @pytest.mark.skipif(
+        not Path("logs/backups/m4_4_3_4/session_diagnostic_central_run1.jsonl").is_file(),
+        reason="Git-ignored local diagnostic run1 backup not present in clean checkout",
+    )
     def test_diagnostic_run1_backup_sha256(self):
         p = Path("logs/backups/m4_4_3_4/session_diagnostic_central_run1.jsonl")
         assert p.is_file()
         h = hashlib.sha256(p.read_bytes()).hexdigest()
         assert h == "f9e1e423641fe988698da39815f02a705570719bdd8fcbe1c1db4020d263defb"
 
+    @pytest.mark.skipif(
+        not (
+            Path("logs/session_diagnostic_central_run2.jsonl").is_file()
+            and Path("logs/session_diagnostic_central_run2_01.jsonl").is_file()
+        ),
+        reason="Git-ignored local diagnostic run2 logs not present in clean checkout",
+    )
     def test_diagnostic_run2_and_run2_01_sha256(self):
         p2 = Path("logs/session_diagnostic_central_run2.jsonl")
         p2_01 = Path("logs/session_diagnostic_central_run2_01.jsonl")
@@ -287,6 +302,13 @@ class TestDiagnosticArtifactsPreservation:
         assert hashlib.sha256(p2.read_bytes()).hexdigest() == "fc84d87c0d01675279d2bab45c053690d663a0e4b4bfaa5afd7e46a1bcfff120"
         assert hashlib.sha256(p2_01.read_bytes()).hexdigest() == "e3d0a5f828c0cbbe0bab4407ec6b9b22c993e9ba213a8f60ec76212cc13f5732"
 
+    @pytest.mark.skipif(
+        not (
+            Path("logs/session_diagnostic_central_run3.jsonl").is_file()
+            and Path("logs/backups/m4_central_diagnostic_verified/session_diagnostic_central_run3.jsonl").is_file()
+        ),
+        reason="Git-ignored local diagnostic run3 logs not present in clean checkout",
+    )
     def test_diagnostic_run3_and_backup_sha256(self):
         p3 = Path("logs/session_diagnostic_central_run3.jsonl")
         p3_bak = Path("logs/backups/m4_central_diagnostic_verified/session_diagnostic_central_run3.jsonl")
@@ -302,6 +324,13 @@ class TestDiagnosticArtifactsPreservation:
 class TestDiagnosticModeEvaluator:
     """Validate --diagnostic-mode evaluator against actual JSONL schema and physical recordings."""
 
+    @pytest.mark.skipif(
+        not (
+            Path("logs/session_diagnostic_central_run2.jsonl").is_file()
+            and Path("logs/session_diagnostic_central_run2_01.jsonl").is_file()
+        ),
+        reason="Git-ignored local diagnostic run2 logs not present in clean checkout",
+    )
     def test_evaluate_real_diagnostic_recordings(self):
         from scripts.evaluate_milestone4 import evaluate_diagnostic_jsonl_session
 
@@ -431,6 +460,10 @@ class TestDiagnosticModeEvaluator:
         # Center of 640x480 canvas (320, 240) must remain black (no offset decoy circle drawn on camera image)
         assert np.all(out[240, 320] == 0)
 
+    @pytest.mark.skipif(
+        not Path("logs/session_diagnostic_central_run3.jsonl").is_file(),
+        reason="Git-ignored local diagnostic run3 log not present in clean checkout",
+    )
     def test_evaluate_diagnostic_run3_verified_success(self):
         from scripts.evaluate_milestone4 import evaluate_diagnostic_jsonl_session
 
@@ -593,6 +626,13 @@ class TestFullScreenCoordinateAlignmentAndStagedValidation:
         assert runner_a._current_idx == 1
         assert runner_a.trials[0].outcome == "SUCCESS"
 
+    @pytest.mark.skipif(
+        not (
+            Path("logs/session_fullscreen_stageA_run1.jsonl").is_file()
+            and Path("logs/backups/m4_fullscreen_stageA/session_fullscreen_stageA_run1.jsonl").is_file()
+        ),
+        reason="Git-ignored local Stage A run1 logs not present in clean checkout",
+    )
     def test_stageA_run1_preservation_and_trial09_carryover_bounce_fix(self):
         import json
 

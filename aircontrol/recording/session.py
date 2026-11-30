@@ -12,7 +12,6 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
-import numpy as np
 
 from aircontrol.control.coordinator import StateTransitionEvent
 from aircontrol.control.dispatcher import ActionEvent
@@ -132,7 +131,7 @@ class SessionRecorder:
         self._frames_since_flush: int = 0
 
         # Asynchronous bounded writer queue and thread
-        self._write_queue: queue.Queue[Optional[Dict[str, Any]]] = queue.Queue(maxsize=max_queue_size)
+        self._write_queue: queue.Queue[Optional[Tuple[Dict[str, Any], bool]]] = queue.Queue(maxsize=max_queue_size)
         self._writer_thread = threading.Thread(
             target=self._async_writer_loop,
             name="SessionJsonlWriterThread",
@@ -323,6 +322,9 @@ class SessionRecorder:
             record["task_ground_truth"] = task_info
         if shadow_intent is not None:
             record["shadow_intent"] = shadow_intent
+        intent_arbiter = getattr(action_event, "intent_arbiter", None)
+        if intent_arbiter is not None:
+            record["intent_arbiter"] = intent_arbiter
 
         self._enqueue_record(record, immediate_flush=False)
 
@@ -347,7 +349,7 @@ class SessionRecorder:
         if actual_fourcc:
             self.actual_fourcc = str(actual_fourcc)
         if camera_resolution is not None:
-            self.camera_resolution = tuple(camera_resolution)
+            self.camera_resolution = (int(camera_resolution[0]), int(camera_resolution[1]))
         record = {
             "type": "camera_metadata",
             "timestamp_ns": time.perf_counter_ns(),

@@ -48,7 +48,7 @@ def test_global_hotkey_listener_lifecycle():
 
     # 3. Start and stop cycle
     if sys.platform == "win32":
-        started = listener.start()
+        listener.start()
         # Regardless of whether hotkey was occupied by another process, stop and join must succeed
         listener.stop()
         listener.join(timeout=1.0)
@@ -161,3 +161,79 @@ def test_repeated_startup_shutdown_cycles(qapp):
         window.shutdown()
         assert window.worker.isRunning() is False
         assert window.capture_thread.is_alive() is False
+
+
+def test_main_window_shutdown_resets_dispatcher_after_worker_wait():
+    """Verify MainWindow.shutdown() disarms/releases OS input immediately, joins worker,
+    and only then calls dispatcher.reset_for_camera_reconnect() so an in-flight final
+    frame cannot observe an unlogged mid-flight filter/pinch reset (G2-6 replay parity).
+    """
+    call_order = []
+
+    class _SpyCoordinator:
+        def disarm_control(self, **kwargs):
+            call_order.append("coordinator.disarm_control")
+
+    class _SpyBackend:
+        def release_all(self):
+            call_order.append("action_backend.release_all")
+
+    class _SpyCapture:
+        def stop(self):
+            call_order.append("capture_thread.stop")
+
+        def join(self, timeout=2.0):
+            call_order.append("capture_thread.join")
+
+    class _SpyWorker:
+        def stop(self):
+            call_order.append("worker.stop")
+
+        def isRunning(self):
+            return True
+
+        def wait(self, ms=2000):
+            call_order.append("worker.wait")
+            return True
+
+    class _SpyDispatcher:
+        def reset_for_camera_reconnect(self):
+            call_order.append("dispatcher.reset_for_camera_reconnect")
+
+    class _SpyDetector:
+        def close(self):
+            call_order.append("detector.close")
+
+    class _SpyHotkey:
+        def stop(self):
+            call_order.append("hotkey_listener.stop")
+
+        def join(self, timeout=1.0):
+            call_order.append("hotkey_listener.join")
+
+    class _SpyRecorder:
+        def close(self):
+            call_order.append("recorder.close")
+
+    class _SpyWindow:
+        def __init__(self):
+            self._is_shut_down = False
+            self.coordinator = _SpyCoordinator()
+            self.action_backend = _SpyBackend()
+            self.capture_thread = _SpyCapture()
+            self.worker = _SpyWorker()
+            self.dispatcher = _SpyDispatcher()
+            self.detector = _SpyDetector()
+            self.hotkey_listener = _SpyHotkey()
+            self.recorder = _SpyRecorder()
+
+    spy = _SpyWindow()
+    MainWindow.shutdown(spy)
+
+    assert spy._is_shut_down is True
+    assert call_order.index("coordinator.disarm_control") < call_order.index("worker.stop")
+    assert call_order.index("action_backend.release_all") < call_order.index("worker.stop")
+    assert call_order.index("worker.wait") < call_order.index("dispatcher.reset_for_camera_reconnect"), (
+        f"dispatcher reset must occur AFTER worker.wait(); observed order: {call_order}"
+    )
+    assert call_order.index("dispatcher.reset_for_camera_reconnect") < call_order.index("recorder.close")

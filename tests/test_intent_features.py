@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import numpy as np
 import pytest
 
 from aircontrol.core.config import IntentConfig
@@ -111,7 +110,7 @@ class TestTemporalFeatureEdgeCases:
 
     def test_duplicate_and_reverse_timestamps_handled_safely(self):
         ext = TemporalIntentFeatureExtractor(window_ms=300.0)
-        f1 = ext.update(timestamp_s=1.00, cursor_pos=(100.0, 100.0), pinch_distance=0.40)
+        ext.update(timestamp_s=1.00, cursor_pos=(100.0, 100.0), pinch_distance=0.40)
         f2 = ext.update(timestamp_s=1.05, cursor_pos=(120.0, 100.0), pinch_distance=0.40)
         assert f2.cursor_velocity_px_s == pytest.approx(400.0)
 

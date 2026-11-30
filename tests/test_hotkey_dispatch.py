@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from aircontrol.control.backend import MouseButton
 from aircontrol.control.coordinator import ControlCoordinator

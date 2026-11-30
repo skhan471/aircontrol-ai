@@ -21,17 +21,10 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Tuple
 
 import pytest
 
-from aircontrol.core.types import (
-    HandLandmarks,
-    LANDMARK_NAMES,
-    LandmarkPacket,
-    LandmarkPoint,
-    Point3D,
-)
 from aircontrol.evaluation.tasks import InteractionTaskRunner
 from aircontrol.gestures.pinch import PinchDetector, PinchEvent
 from aircontrol.recording.replay import DeterministicReplayer

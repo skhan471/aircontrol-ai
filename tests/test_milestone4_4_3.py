@@ -2,30 +2,17 @@
 
 from __future__ import annotations
 
-import math
-from pathlib import Path
-from typing import Any, Dict, List, Tuple
-import numpy as np
-import pytest
 
-from aircontrol.control.backend import MouseButton
-from aircontrol.control.coordinator import ControlCoordinator
-from aircontrol.control.dispatcher import ActionDispatcher, ActionEvent
 from aircontrol.control.mapping import CoordinateMapper
-from aircontrol.control.mock import MockActionBackend
 from aircontrol.core.config import AppConfig
 from aircontrol.core.types import (
-    ControlState,
     HandLandmarks,
     LANDMARK_NAMES,
     LandmarkPoint,
-    LandmarkPacket,
     Point3D,
 )
 from aircontrol.evaluation.calibration import (
     CALIBRATION_SCHEMA_VERSION,
-    NINE_POINT_GRID,
-    CalibrationResult,
     ReachabilityCalibrator,
     apply_calibration_to_mapper,
     validate_calibration_provenance,
@@ -33,9 +20,7 @@ from aircontrol.evaluation.calibration import (
 )
 from aircontrol.evaluation.tasks import (
     InteractionTaskRunner,
-    TaskTrialSpec,
 )
-from aircontrol.gestures.pinch import PinchDetector, PinchEvent
 from scripts.evaluate_ablation import create_pipeline_for_preset, make_synthetic_packet
 from scripts.evaluate_milestone4 import M4_PRESETS
 
@@ -134,7 +119,7 @@ class TestPinchClickDeduplication:
             fid += 1
             t_now += dt
             pkt_hold = make_synthetic_packet(fid, 0.50, 0.50, pinch_dist=0.15, has_hand=True, timestamp_ns=int(t_now * 1e9))
-            ev_hold = disp.process_frame(pkt_hold, timestamp_s=t_now)
+            disp.process_frame(pkt_hold, timestamp_s=t_now)
             assert disp._pinch_down_active is True
             # No duplicate click or second mouse_down allowed
             down_events = [e for e in backend.events if e[0] == "mouse_down"]
@@ -144,7 +129,7 @@ class TestPinchClickDeduplication:
         fid += 1
         t_now += dt
         pkt_up = make_synthetic_packet(fid, 0.50, 0.50, pinch_dist=0.50, has_hand=True, timestamp_ns=int(t_now * 1e9))
-        ev_up = disp.process_frame(pkt_up, timestamp_s=t_now)
+        disp.process_frame(pkt_up, timestamp_s=t_now)
         assert disp._pinch_down_active is False
 
         up_events = [e for e in backend.events if e[0] == "mouse_up"]
@@ -155,7 +140,6 @@ class TestPinchClickDeduplication:
 
         fid = 1
         t_now = 1.0
-        dt = 0.033
 
         # PINCH_DOWN
         pkt_down = make_synthetic_packet(fid, 0.50, 0.50, pinch_dist=0.15, has_hand=True, timestamp_ns=int(t_now * 1e9))

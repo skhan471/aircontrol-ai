@@ -6,9 +6,9 @@ import numpy as np
 
 
 def benchmark_backend(backend_name: str, backend_id: int, runs: int = 60) -> dict:
-    print(f"\n==================================================")
+    print("\n==================================================")
     print(f" Testing Backend: {backend_name}")
-    print(f"==================================================")
+    print("==================================================")
 
     # 1. Measure initialization time
     t0 = time.perf_counter()
@@ -24,11 +24,11 @@ def benchmark_backend(backend_name: str, backend_id: int, runs: int = 60) -> dic
         }
 
     # 2. Configure properties
-    fourcc_set = cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    w_set = cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    h_set = cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-    fps_set = cap.set(cv2.CAP_PROP_FPS, 30)
-    auto_exp_set = cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75)
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    cap.set(cv2.CAP_PROP_FPS, 30)
+    cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75)
 
     actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))

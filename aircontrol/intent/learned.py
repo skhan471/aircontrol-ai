@@ -550,7 +550,7 @@ def verify_learned_intent_data_readiness(
     p6_ok = True  # Pure NumPy implementation
     p7_ok = lat_ms < 0.20
 
-    prerequisites = {
+    prerequisites: Dict[str, Dict[str, Any]] = {
         "1_min_5_physical_sessions": {
             "passed": p1_ok,
             "observed": n_qualifying,

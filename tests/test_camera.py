@@ -1,15 +1,13 @@
 """Unit and regression tests for VideoCaptureThread, camera failure, recovery, and clean shutdown."""
 
-import threading
 import time
 from unittest.mock import MagicMock, patch
 import numpy as np
-import pytest
 
 from aircontrol.core.config import CameraConfig
 from aircontrol.core.queue import DropOldestQueue
 from aircontrol.core.types import FramePacket
-from aircontrol.vision.camera import VideoCaptureThread, list_available_cameras
+from aircontrol.vision.camera import VideoCaptureThread
 
 
 def test_camera_synthetic_mode():

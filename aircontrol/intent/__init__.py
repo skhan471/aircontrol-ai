@@ -1,5 +1,11 @@
 """Temporal intent feature extraction, rule-based intent classification, and gated learned model package."""
 
+from aircontrol.intent.arbiter import (
+    ARBITER_MODEL_VERSION,
+    ARBITER_TELEMETRY_SCHEMA_VERSION,
+    IntentArbitrationResult,
+    LearnedIntentArbiter,
+)
 from aircontrol.intent.classifier import (
     IntentDecision,
     IntentState,
@@ -26,10 +32,14 @@ from aircontrol.intent.shadow import (
 
 __all__ = [
     "ACCEPTED_CANDIDATE3_SHA256",
+    "ARBITER_MODEL_VERSION",
+    "ARBITER_TELEMETRY_SCHEMA_VERSION",
     "DEFAULT_SHADOW_MODEL_PATH",
     "FEATURE_NAMES",
+    "IntentArbitrationResult",
     "IntentDecision",
     "IntentState",
+    "LearnedIntentArbiter",
     "LearnedIntentGateReport",
     "NumpyLogisticIntentClassifier",
     "RuleBasedIntentClassifier",

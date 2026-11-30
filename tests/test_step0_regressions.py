@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import threading
 import time
@@ -16,7 +15,6 @@ import pytest
 from aircontrol.control.backend import MouseButton
 from aircontrol.control.coordinator import ControlCoordinator
 from aircontrol.control.dispatcher import ActionDispatcher
-from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.control.mock import MockActionBackend
 from aircontrol.core.config import AppConfig, CameraConfig
 from aircontrol.core.types import (
@@ -28,7 +26,6 @@ from aircontrol.core.types import (
     LatencyMetrics,
 )
 from aircontrol.evaluation.tasks import InteractionTaskRunner
-from aircontrol.gestures.pinch import PinchDetector, PinchEvent
 from aircontrol.recording.replay import DeterministicReplayer
 from aircontrol.recording.session import SessionRecorder
 from aircontrol.vision.camera import VideoCaptureThread

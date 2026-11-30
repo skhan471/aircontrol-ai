@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from typing import List, Tuple, Optional
+from typing import Any, List, Optional, Tuple
 from aircontrol.control.backend import ActionBackend, MouseButton
 
 
@@ -21,7 +21,7 @@ class MockActionBackend(ActionBackend):
         self._screen_bounds = screen_bounds or (0, 0, screen_size[0], screen_size[1])
         self.cursor_pos: Tuple[int, int] = (screen_size[0] // 2, screen_size[1] // 2)
         self.held_buttons: set[MouseButton] = set()
-        self.events: List[Tuple[str, ...]] = []
+        self.events: List[Tuple[Any, ...]] = []
 
     def get_screen_size(self) -> Tuple[int, int]:
         return self._screen_size

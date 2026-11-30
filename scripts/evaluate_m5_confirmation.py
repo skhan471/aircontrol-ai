@@ -21,7 +21,7 @@ import json
 import logging
 from pathlib import Path
 import sys
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Sequence
 import numpy as np
 
 # Ensure project root is in sys.path when executed directly as a script
@@ -33,7 +33,6 @@ from aircontrol.evaluation.tasks import EXPECTED_ALL_TRIAL_IDS, validate_session
 from aircontrol.intent.learned import (
     CANONICAL_INTENT_CLASSES,
     NumpyLogisticIntentClassifier,
-    compute_macro_f1,
 )
 from aircontrol.recording.session import SessionRecorder
 from scripts.train_intent_model import _extract_session_dataset
@@ -143,7 +142,7 @@ def evaluate_confirmation_session(
         header_errors.append(f"Expected preset='m4_calibrated', got '{preset}'")
 
     if header_errors:
-        raise ValueError(f"HEADER METADATA VALIDATION FAILED:\n" + "\n".join(f"- {e}" for e in header_errors))
+        raise ValueError("HEADER METADATA VALIDATION FAILED:\n" + "\n".join(f"- {e}" for e in header_errors))
 
     # 3. Validate complete 39-trial sequence
     trial_ends = [
@@ -157,7 +156,7 @@ def evaluate_confirmation_session(
 
     valid_seq, seq_errors = validate_session_trial_sequence(trial_ends, expected_ids=EXPECTED_ALL_TRIAL_IDS)
     if not valid_seq:
-        raise ValueError(f"TRIAL SEQUENCE VALIDATION FAILED:\n" + "\n".join(f"- {e}" for e in seq_errors))
+        raise ValueError("TRIAL SEQUENCE VALIDATION FAILED:\n" + "\n".join(f"- {e}" for e in seq_errors))
 
     # 4. Extract qualifying frames using verified ground-truth provenance policy
     X, y_true, y_rule, p_dists = _extract_session_dataset(session_path, return_pinch_distances=True)

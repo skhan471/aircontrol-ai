@@ -1,0 +1,252 @@
+{
+  "screen_size": [
+    1920,
+    1080
+  ],
+  "preset": "m4_calibrated",
+  "points_total": 9,
+  "points_reachable": 7,
+  "points_unreachable": 2,
+  "reachability_ratio": 0.7778,
+  "cursor_envelope_x": [
+    9,
+    1820
+  ],
+  "cursor_envelope_y": [
+    42,
+    1043
+  ],
+  "camera_envelope_x": [
+    0.186,
+    0.8465
+  ],
+  "camera_envelope_y": [
+    0.1773,
+    0.8268
+  ],
+  "recommended_active_margin_x": 0.1697,
+  "recommended_active_margin_y": 0.1753,
+  "recommended_scale_x": 1.0596,
+  "recommended_scale_y": 1.0779,
+  "recommended_offset_x": 0.0047,
+  "recommended_offset_y": 0.0389,
+  "calibration_version": "1.0.0",
+  "camera_resolution": [
+    640,
+    480
+  ],
+  "active_margin_x": 0.15,
+  "active_margin_y": 0.15,
+  "mirror_x": true,
+  "mirror_y": false,
+  "operator_id": null,
+  "is_valid": true,
+  "invalidation_reason": null,
+  "point_results": [
+    {
+      "name": "CENTER",
+      "norm_pos": [
+        0.5,
+        0.5
+      ],
+      "screen_pos": [
+        960,
+        540
+      ],
+      "target_width_px": 64.0,
+      "status": "REACHABLE",
+      "min_dist_px": 0.0,
+      "confirmation_method": "PINCH",
+      "time_to_confirm_s": 4.02,
+      "confirmed_screen_pos": [
+        942,
+        535
+      ],
+      "confirmed_camera_anchor": [
+        0.5065489411354065,
+        0.4968639016151428
+      ]
+    },
+    {
+      "name": "TOP_CENTER",
+      "norm_pos": [
+        0.5,
+        0.06
+      ],
+      "screen_pos": [
+        960,
+        65
+      ],
+      "target_width_px": 64.0,
+      "status": "REACHABLE",
+      "min_dist_px": 5.1,
+      "confirmation_method": "DWELL",
+      "time_to_confirm_s": 3.15,
+      "confirmed_screen_pos": [
+        945,
+        78
+      ],
+      "confirmed_camera_anchor": [
+        0.5053130984306335,
+        0.20080816745758057
+      ]
+    },
+    {
+      "name": "BOTTOM_CENTER",
+      "norm_pos": [
+        0.5,
+        0.94
+      ],
+      "screen_pos": [
+        960,
+        1014
+      ],
+      "target_width_px": 64.0,
+      "status": "REACHABLE",
+      "min_dist_px": 10.0,
+      "confirmation_method": "PINCH",
+      "time_to_confirm_s": 2.65,
+      "confirmed_screen_pos": [
+        972,
+        1032
+      ],
+      "confirmed_camera_anchor": [
+        0.49549639225006104,
+        0.8193842768669128
+      ]
+    },
+    {
+      "name": "MID_LEFT",
+      "norm_pos": [
+        0.06,
+        0.5
+      ],
+      "screen_pos": [
+        115,
+        540
+      ],
+      "target_width_px": 64.0,
+      "status": "REACHABLE",
+      "min_dist_px": 17.5,
+      "confirmation_method": "DWELL",
+      "time_to_confirm_s": 3.98,
+      "confirmed_screen_pos": [
+        146,
+        533
+      ],
+      "confirmed_camera_anchor": [
+        0.796554446220398,
+        0.495640367269516
+      ]
+    },
+    {
+      "name": "MID_RIGHT",
+      "norm_pos": [
+        0.94,
+        0.5
+      ],
+      "screen_pos": [
+        1804,
+        540
+      ],
+      "target_width_px": 64.0,
+      "status": "REACHABLE",
+      "min_dist_px": 2.2,
+      "confirmation_method": "DWELL",
+      "time_to_confirm_s": 5.78,
+      "confirmed_screen_pos": [
+        1807,
+        538
+      ],
+      "confirmed_camera_anchor": [
+        0.19048959016799927,
+        0.49877941608428955
+      ]
+    },
+    {
+      "name": "TOP_LEFT",
+      "norm_pos": [
+        0.06,
+        0.06
+      ],
+      "screen_pos": [
+        115,
+        65
+      ],
+      "target_width_px": 64.0,
+      "status": "REACHABLE",
+      "min_dist_px": 5.1,
+      "confirmation_method": "DWELL",
+      "time_to_confirm_s": 5.1,
+      "confirmed_screen_pos": [
+        124,
+        82
+      ],
+      "confirmed_camera_anchor": [
+        0.8043172955513,
+        0.20336395502090454
+      ]
+    },
+    {
+      "name": "TOP_RIGHT",
+      "norm_pos": [
+        0.94,
+        0.06
+      ],
+      "screen_pos": [
+        1804,
+        65
+      ],
+      "target_width_px": 64.0,
+      "status": "REACHABLE",
+      "min_dist_px": 10.0,
+      "confirmation_method": "DWELL",
+      "time_to_confirm_s": 5.27,
+      "confirmed_screen_pos": [
+        1784,
+        68
+      ],
+      "confirmed_camera_anchor": [
+        0.19874079525470734,
+        0.19424869120121002
+      ]
+    },
+    {
+      "name": "BOTTOM_LEFT",
+      "norm_pos": [
+        0.06,
+        0.94
+      ],
+      "screen_pos": [
+        115,
+        1014
+      ],
+      "target_width_px": 64.0,
+      "status": "MARGINAL",
+      "min_dist_px": 1.0,
+      "confirmation_method": null,
+      "time_to_confirm_s": 15.03,
+      "confirmed_screen_pos": null,
+      "confirmed_camera_anchor": null
+    },
+    {
+      "name": "BOTTOM_RIGHT",
+      "norm_pos": [
+        0.94,
+        0.94
+      ],
+      "screen_pos": [
+        1804,
+        1014
+      ],
+      "target_width_px": 64.0,
+      "status": "UNREACHABLE",
+      "min_dist_px": 660.6,
+      "confirmation_method": null,
+      "time_to_confirm_s": 15.04,
+      "confirmed_screen_pos": null,
+      "confirmed_camera_anchor": null
+    }
+  ],
+  "timestamp": "2026-10-26T15:17:17Z"
+}

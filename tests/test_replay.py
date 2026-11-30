@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import tempfile
 import time
-import pytest
 
 from aircontrol.control.coordinator import StateTransitionEvent
 from aircontrol.control.dispatcher import ActionDispatcher, ActionEvent

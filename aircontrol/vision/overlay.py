@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional
 import cv2
 import numpy as np
 
@@ -65,9 +65,10 @@ def draw_landmarks_on_image(
     draw_region: bool = True,
     margin_x: float = 0.15,
     margin_y: float = 0.15,
+    copy: bool = True,
 ) -> np.ndarray:
     """Draw 21 hand landmarks, bones, active region, and pinch anchor onto a copy of the frame."""
-    canvas = image.copy()
+    canvas = image.copy() if copy else image
     h, w = canvas.shape[:2]
 
     # Draw active interaction region bounds
@@ -87,7 +88,6 @@ def draw_landmarks_on_image(
             pt4 = hand.thumb_tip.point2d.to_pixel(w, h)
             pt8 = hand.index_tip.point2d.to_pixel(w, h)
             cv2.line(canvas, pt4, pt8, COLOR_PINCH_LINE, 2, cv2.LINE_AA)
-            pinch_dist_norm = hand.palm_scale
             # Display normalized pinch distance near midpoint
             mid_x = (pt4[0] + pt8[0]) // 2
             mid_y = (pt4[1] + pt8[1]) // 2
@@ -215,7 +215,7 @@ def draw_telemetry_hud(
         f"Inference Latency: {inf_lat:5.1f} ms",
         f"Frame Read Wait: {cap_lat:5.1f} ms",
     ])
-    if has_action:
+    if action_event is not None:
         lines.append(f"Gesture: {action_event.gesture_name} (d={action_event.pinch_distance:.2f})")
         if intent_str:
             lines.append(f"Intent: {intent_str}")

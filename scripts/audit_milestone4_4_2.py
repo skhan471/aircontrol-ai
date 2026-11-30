@@ -1,9 +1,6 @@
 """Audit and diagnostic script for Milestone 4.4.2 Reachability and Selection Accuracy."""
 
-import math
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
-import numpy as np
 
 from aircontrol.recording.session import SessionRecorder
 from aircontrol.evaluation.tasks import validate_session_trial_sequence
@@ -17,13 +14,12 @@ def audit_run2(session_path: Path):
 
     total_frames = len(frames)
     tracked_frames = sum(1 for f in frames if f.get("has_tracking", False))
-    print(f"\n=== 2. FRAME & TIMING TELEMETRY ===")
+    print("\n=== 2. FRAME & TIMING TELEMETRY ===")
     print(f"  Total frames: {total_frames}")
     print(f"  Tracked frames: {tracked_frames} ({tracked_frames/max(1, total_frames)*100:.2f}%)")
 
     t_starts = [f.get("timestamps", {}).get("capture_start_ns") for f in frames if f.get("timestamps")]
-    t_ends = [f.get("timestamps", {}).get("dispatch_end_ns") for f in frames if f.get("timestamps")]
-    
+
     duration_s = 0.0
     fps = 0.0
     if t_starts and t_starts[0] and t_starts[-1]:

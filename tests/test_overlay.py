@@ -5,7 +5,6 @@ from aircontrol.core.types import (
     ControlState,
     HandLandmarks,
     LANDMARK_NAMES,
-    LandmarkPacket,
     LandmarkPoint,
     LatencyMetrics,
 )

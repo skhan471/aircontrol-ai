@@ -1,7 +1,5 @@
 """Unit tests for camera-to-screen coordinate mapping and active region scaling."""
 
-import pytest
-import numpy as np
 from aircontrol.control.mapping import CoordinateMapper
 from aircontrol.core.types import HandLandmarks, LandmarkPoint, LANDMARK_NAMES
 

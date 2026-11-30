@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Optional
+from typing import List
 import numpy as np
 import pytest
 
@@ -22,7 +22,7 @@ from aircontrol.core.types import (
     LandmarkPoint,
 )
 from aircontrol.gestures.dwell import DwellDetector, DwellEvent
-from aircontrol.gestures.pinch import PinchDetector, PinchEvent
+from aircontrol.gestures.pinch import PinchDetector
 from aircontrol.gestures.scroll import ScrollDetector
 from aircontrol.intent.classifier import RuleBasedIntentClassifier
 from aircontrol.recording.replay import DeterministicReplayer

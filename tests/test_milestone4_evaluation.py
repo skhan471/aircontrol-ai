@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import pytest
 
@@ -13,7 +12,6 @@ from scripts.evaluate_ablation import create_pipeline_for_preset, make_synthetic
 from scripts.evaluate_milestone4 import (
     M4_PRESETS,
     bootstrap_trial_ci,
-    compute_paired_preset_comparisons,
     evaluate_human_task_jsonl_session,
     inspect_physical_human_task_sessions,
     run_evaluation,
@@ -54,6 +52,10 @@ def test_synthetic_benchmark_distinguishes_dwell_vs_intent_gated_full() -> None:
     assert sum_full["total_distractor_false_activations"] == 0
 
 
+@pytest.mark.skipif(
+    not Path("logs/session_20261019_185033.jsonl").is_file(),
+    reason="Git-ignored local physical logs/ not present in clean checkout",
+)
 def test_full_evaluation_artifacts_and_frozen_m3_sha256(tmp_path: Path) -> None:
     """Verify run_evaluation generates JSON, CSV, Markdown table, and PNG plot while preserving frozen m3_pinch_aware.
 
@@ -386,11 +388,9 @@ def test_all_application_presets_registered_in_evaluation_pipeline() -> None:
     M4_PRESETS, tested in synthetic benchmarks, discovered during session audits, and
     represented in the generated Markdown comparison tables.
     """
-    from aircontrol.core.config import PresetName
     from scripts.evaluate_milestone4 import (
         M4_PRESETS,
         format_markdown_comparison_table,
-        inspect_physical_human_task_sessions,
     )
 
     expected_evaluated_presets = [

@@ -21,7 +21,7 @@ class CameraConfig(BaseModel):
         default="MJPG", description="Preferred camera FOURCC format applied before resolution/FPS negotiation"
     )
     buffer_size: int = Field(default=1, ge=1, le=5, description="OpenCV internal buffer size")
-    queue_size: int = Field(default=2, ge=1, le=10, description="Pipeline frame queue size (drop-oldest jitter buffer)")
+    queue_size: int = Field(default=3, ge=1, le=10, description="Pipeline frame queue size (drop-oldest jitter buffer)")
     exposure: Optional[float] = Field(default=None, description="Manual camera exposure setting (if supported)")
 
 
@@ -127,6 +127,40 @@ class IntentConfig(BaseModel):
     shadow_expected_sha256: str = Field(
         default="90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60",
         description="Expected SHA-256 digest for shadow model",
+    )
+    mode: Literal["rule", "shadow", "learned_canary"] = Field(
+        default="rule",
+        description="Intent arbitration mode: 'rule' (default baseline), 'shadow' (observation-only), or 'learned_canary' (Phase 2 opt-in Safety-Veto + Active-Closing canary)",
+    )
+    canary_active_closing_rate_max: float = Field(
+        default=-0.10,
+        le=0.05,
+        description="Maximum pinch_distance_rate_per_s required to confirm active finger closing for GESTURE_TRANSITION (negative = closing; default -0.10 1/s blocks static hover saturation)",
+    )
+    canary_transit_veto_enabled: bool = Field(
+        default=True,
+        description="Enable Candidate 3 high-confidence MOVING transit veto on rising-edge PINCH_DOWN",
+    )
+    canary_transit_veto_min_prob: float = Field(
+        default=0.48,
+        ge=0.0,
+        le=1.0,
+        description="Minimum P(MOVING) probability required for Candidate 3 MOVING transit veto",
+    )
+    canary_transit_veto_min_velocity_px_s: float = Field(
+        default=400.0,
+        ge=0.0,
+        description="Minimum cursor velocity (px/s) required for Candidate 3 MOVING transit veto",
+    )
+    canary_max_latency_ms: float = Field(
+        default=1.0,
+        gt=0.0,
+        description="Single-frame classifier latency ceiling (ms) above which canary fails closed to rule baseline",
+    )
+    canary_max_rolling_mean_latency_ms: float = Field(
+        default=0.15,
+        gt=0.0,
+        description="Rolling 100-frame mean classifier latency ceiling (ms) above which canary fails closed to rule baseline",
     )
 
 

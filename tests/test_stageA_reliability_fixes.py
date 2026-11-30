@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 import numpy as np
 import pytest
@@ -427,7 +427,7 @@ class TestStageAReplayAndBaselinePreservation:
         ]
 
         backend = MockActionBackend()
-        coordinator = ControlCoordinator(backend=backend, initial_state=ControlState.ACTIVE_CONTROL)
+        _coordinator = ControlCoordinator(backend=backend, initial_state=ControlState.ACTIVE_CONTROL)
         mapper = CoordinateMapper.from_config(cfg.mapping, screen_size=backend.get_screen_size())
         pinch_detector = PinchDetector(
             press_threshold=cfg.gesture.press_threshold,

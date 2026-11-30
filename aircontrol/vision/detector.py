@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import os
 import time
-from typing import List, Optional, Tuple
+from typing import List, Optional
 import cv2
 import numpy as np
 
 from aircontrol.core.config import TrackingConfig
 from aircontrol.core.logger import get_logger
+from aircontrol.core.resources import resolve_resource_path
 from aircontrol.core.types import (
     FramePacket,
     HandLandmarks,
@@ -39,6 +40,8 @@ class HandLandmarkDetector:
         self.config = config or TrackingConfig()
         self._backend_type: str = "none"
         self._mp_detector = None
+        self._mp = None
+        self._rgb_buffer: Optional[np.ndarray] = None
         self._is_closed: bool = False
         self._last_timestamp_ms: int = 0
         self._init_detector()
@@ -67,8 +70,9 @@ class HandLandmarkDetector:
             from mediapipe.tasks import python as mp_python
             from mediapipe.tasks.python import vision as mp_vision
 
-            # Model bundle path (downloadable or packaged)
-            model_path = os.environ.get("AIRCONTROL_HAND_MODEL", "models/hand_landmarker.task")
+            # Model bundle path (resolved cleanly in dev mode and PyInstaller _MEIPASS)
+            raw_model_path = os.environ.get("AIRCONTROL_HAND_MODEL", "models/hand_landmarker.task")
+            model_path = str(resolve_resource_path(raw_model_path))
             if os.path.exists(model_path):
                 base_options = mp_python.BaseOptions(model_asset_path=model_path)
                 options = mp_vision.HandLandmarkerOptions(
@@ -139,8 +143,13 @@ class HandLandmarkDetector:
 
     def _detect_solutions(self, image_bgr: np.ndarray) -> List[HandLandmarks]:
         """Inference path using MediaPipe Solutions API."""
-        rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
-        results = self._mp_detector.process(rgb)
+        if self._mp_detector is None:
+            return []
+        h, w = image_bgr.shape[:2]
+        if self._rgb_buffer is None or self._rgb_buffer.shape[:2] != (h, w):
+            self._rgb_buffer = np.empty((h, w, 3), dtype=np.uint8)
+        cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB, dst=self._rgb_buffer)
+        results = self._mp_detector.process(self._rgb_buffer)
         hands: List[HandLandmarks] = []
 
         if not results or not results.multi_hand_landmarks:
@@ -194,9 +203,17 @@ class HandLandmarkDetector:
         if self._is_closed or self._mp_detector is None:
             return []
 
-        import mediapipe as mp
-        rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
-        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+        mp = self._mp
+        if mp is None:
+            import mediapipe as mp_module
+            mp = mp_module
+            self._mp = mp
+
+        h, w = image_bgr.shape[:2]
+        if self._rgb_buffer is None or self._rgb_buffer.shape[:2] != (h, w):
+            self._rgb_buffer = np.empty((h, w, 3), dtype=np.uint8)
+        cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB, dst=self._rgb_buffer)
+        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=self._rgb_buffer)
 
         # Ensure timestamp is strictly monotonically increasing for Tasks RunningMode.VIDEO
         if timestamp_ms <= self._last_timestamp_ms:
