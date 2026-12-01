@@ -1,0 +1,8 @@
+# Preserve exact CRLF bytes for SHA-256-frozen model and calibration JSON artifacts
+# across all platforms and local git core.autocrlf configurations.
+models/learned_intent_*.json text eol=crlf
+configs/reachability_calibration_*.json text eol=crlf
+
+# Preserve LF for frozen manifest JSONs.
+models/frozen_model_manifest.json text eol=lf
+configs/*_manifest.json text eol=lf

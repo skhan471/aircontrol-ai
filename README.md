@@ -2,7 +2,7 @@
 
 > **Adaptive Gesture Stabilization and Intent Recognition Engine for Webcam-Based Desktop Control**
 
-[![CI Workflow](https://img.shields.io/badge/CI-ruff%20%7C%20mypy%20%7C%20pytest%20(419)-brightgreen)](.github/workflows/ci.yml)
+[![AirControl AI CI](https://github.com/skhan471/aircontrol-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/skhan471/aircontrol-ai/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)](docs/USER_GUIDE.md)
 [![Python](https://img.shields.io/badge/python-%3E%3D3.10%20(3.14%20verified)-informational)](pyproject.toml)
 
@@ -22,6 +22,12 @@ $env:QT_QPA_PLATFORM="offscreen"; $env:AIRCONTROL_MOCK_BACKEND="1"; .\.venv\Scri
 # 3. Launch AirControl AI desktop app (boots safely in DISABLED preview mode)
 .\.venv\Scripts\python.exe -m aircontrol.main --camera 0 --width 640 --height 480 --fps 30
 ```
+
+> **Fresh Clone Requirement for Live Webcam Tracking:** `models/hand_landmarker.task` (`7,819,105` B) is intentionally git-ignored. Headless tests run without it; before launching live webcam control (`python -m aircontrol.main`), download the official MediaPipe float16 model (verified SHA-256 `fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1`; see [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md#1-prerequisites--installation)):
+> ```powershell
+> Invoke-WebRequest -Uri "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" -OutFile "models\hand_landmarker.task"
+> (Get-FileHash .\models\hand_landmarker.task -Algorithm SHA256).Hash
+> ```
 
 > **Default Safety Policy:** `control_state` **always** boots `DISABLED` regardless of saved preferences, and default intent settings remain permanently frozen at `AppConfig().intent.enabled == False`, `mode == "rule"`, `shadow_mode == False`. Press **`Ctrl+Alt+Shift+Q`** (system-wide Win32 Global Emergency Stop) or **`Esc`** (window-local) at any time to halt OS input and release held mouse buttons immediately.
 

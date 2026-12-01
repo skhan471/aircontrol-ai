@@ -12,7 +12,7 @@
 
 1. **Clone and create a virtual environment:**
    ```powershell
-   git clone <repository-url> aircontrol-ai
+   git clone https://github.com/skhan471/aircontrol-ai.git
    cd aircontrol-ai
    python -m venv .venv
    .\.venv\Scripts\Activate.ps1
@@ -23,7 +23,11 @@
    pip install -e ".[dev]"
    ```
 3. **Verify MediaPipe Hand Landmarker asset:**
-   - Ensure `models/hand_landmarker.task` is present locally (this binary asset is git-ignored; download the official MediaPipe `hand_landmarker.task` float16 model into `models/hand_landmarker.task` if absent).
+   - Ensure `models/hand_landmarker.task` is present locally (this `7,819,105`-byte binary asset is intentionally git-ignored; download the official MediaPipe `hand_landmarker.task` float16 model if absent and verify its SHA-256 equals `FBC2A30080C3C557093B5DDFC334698132EB341044CCEE322CCF8BCF3607CDE1`):
+     ```powershell
+     Invoke-WebRequest -Uri "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" -OutFile "models\hand_landmarker.task"
+     (Get-FileHash .\models\hand_landmarker.task -Algorithm SHA256).Hash
+     ```
    - Verify the frozen learned intent weights [`models/learned_intent_candidate3.json`](../models/learned_intent_candidate3.json) (`2,193` bytes, SHA-256 `90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60`) are tracked and intact.
 4. **Run a headless smoke check (no camera required):**
    ```powershell

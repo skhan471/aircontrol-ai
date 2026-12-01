@@ -632,7 +632,10 @@ def test_main_window_pause_resume_disarms_safely(qapp, tmp_path):
         assert window.coordinator.state == ControlState.DISABLED
 
         # Let worker emit at least one frame post-resume cleanly
-        time.sleep(0.15)
+        deadline = time.monotonic() + 2.0
+        while window.worker.frames_processed < 1 and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.025)
         qapp.processEvents()
         assert window.worker.frames_processed >= 1
     finally:

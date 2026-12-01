@@ -411,24 +411,54 @@ class TestDiagnosticModeEvaluator:
         code_empty = eval_main(["--diagnostic-mode", "--logs-dir", str(empty_dir)])
         assert code_empty != 0
 
-    def test_cli_module_and_direct_script_invocations(self):
+    def test_cli_module_and_direct_script_invocations(self, tmp_path: Path):
         import subprocess
         import sys
 
-        cmd_module = [sys.executable, "-m", "scripts.evaluate_milestone4", "--diagnostic-mode"]
-        proc_mod = subprocess.run(cmd_module, capture_output=True, text=True, check=False)
-        assert proc_mod.returncode == 0
-        assert "session_diagnostic_central_run2.jsonl" in proc_mod.stdout
-        assert "session_diagnostic_central_run2_01.jsonl" in proc_mod.stdout
-        assert "DIAG_HOVER_01" in proc_mod.stdout
-        assert "DIAG_DWELL_01" in proc_mod.stdout
-        assert "DIAG_PINCH_01" in proc_mod.stdout
+        synthetic_diag = tmp_path / "session_diagnostic_central_run2.jsonl"
+        synthetic_diag.write_text(
+            '{"type": "session_header", "session_id": "cli_diag", "preset": "m4_calibrated", "task_mode": "DIAGNOSTIC_CENTRAL"}\n'
+            '{"type": "task_event", "event_subtype": "trial_start", "trial_id": "DIAG_HOVER_01", "task_name": "DIAGNOSTIC_HOVER", "target_pos": [960, 540], "target_width_px": 160.0, "timestamp_s": 1.0}\n'
+            '{"type": "task_event", "event_subtype": "trial_end", "trial_id": "DIAG_HOVER_01", "task_name": "DIAGNOSTIC_HOVER", "outcome": "SUCCESS", "acquisition_time_s": 3.0, "target_entries_count": 1, "total_time_in_target_s": 3.0, "frames_total": 30, "frames_tracked": 30, "tracking_loss_episodes": 0}\n'
+            '{"type": "task_event", "event_subtype": "trial_start", "trial_id": "DIAG_DWELL_01", "task_name": "DIAGNOSTIC_DWELL", "target_pos": [960, 540], "target_width_px": 160.0, "timestamp_s": 5.0}\n'
+            '{"type": "task_event", "event_subtype": "trial_end", "trial_id": "DIAG_DWELL_01", "task_name": "DIAGNOSTIC_DWELL", "outcome": "SUCCESS", "acquisition_time_s": 1.0, "target_entries_count": 1, "total_time_in_target_s": 1.0, "diagnostic_dwell_accum_s": 1.0, "frames_total": 20, "frames_tracked": 20, "tracking_loss_episodes": 0}\n'
+            '{"type": "task_event", "event_subtype": "trial_start", "trial_id": "DIAG_PINCH_01", "task_name": "DIAGNOSTIC_PINCH", "target_pos": [960, 540], "target_width_px": 160.0, "timestamp_s": 8.0}\n'
+            '{"type": "task_event", "event_subtype": "trial_end", "trial_id": "DIAG_PINCH_01", "task_name": "DIAGNOSTIC_PINCH", "outcome": "SUCCESS", "acquisition_time_s": 1.5, "target_entries_count": 1, "total_time_in_target_s": 0.5, "clicks_dispatched_count": 1, "clicks_inside_target_count": 1, "selection_pos": [960, 540], "selection_error_px": 0.0, "frames_total": 20, "frames_tracked": 20, "tracking_loss_episodes": 0}\n',
+            encoding="utf-8",
+        )
 
-        cmd_script = [sys.executable, "scripts/evaluate_milestone4.py", "--diagnostic-mode"]
-        proc_scr = subprocess.run(cmd_script, capture_output=True, text=True, check=False)
-        assert proc_scr.returncode == 0
-        assert "session_diagnostic_central_run2.jsonl" in proc_scr.stdout
-        assert "session_diagnostic_central_run2_01.jsonl" in proc_scr.stdout
+        entrypoints = (
+            [sys.executable, "-m", "scripts.evaluate_milestone4"],
+            [sys.executable, "scripts/evaluate_milestone4.py"],
+        )
+        for entry in entrypoints:
+            proc = subprocess.run(
+                [*entry, "--diagnostic-mode", "--logs-dir", str(tmp_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert proc.returncode == 0
+            assert "session_diagnostic_central_run2.jsonl" in proc.stdout
+            assert "DIAG_HOVER_01" in proc.stdout
+            assert "DIAG_DWELL_01" in proc.stdout
+            assert "DIAG_PINCH_01" in proc.stdout
+
+        # Also validate default logs/ discovery when local physical diagnostic recordings exist
+        if (
+            Path("logs/session_diagnostic_central_run2.jsonl").is_file()
+            and Path("logs/session_diagnostic_central_run2_01.jsonl").is_file()
+        ):
+            for entry in entrypoints:
+                proc_local = subprocess.run(
+                    [*entry, "--diagnostic-mode"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                assert proc_local.returncode == 0
+                assert "session_diagnostic_central_run2.jsonl" in proc_local.stdout
+                assert "session_diagnostic_central_run2_01.jsonl" in proc_local.stdout
 
     def test_viewport_screen_aligned_target_and_hud_suppression(self):
         import numpy as np

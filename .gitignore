@@ -27,6 +27,7 @@ datasets/
 logs/
 *.session.json
 *.jsonl
+!tests/fixtures/synthetic_motion_session.jsonl
 settings.json
 *.user_settings.json
 
