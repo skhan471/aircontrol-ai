@@ -71,7 +71,7 @@ def query_windows_power_perf(
     min_cpu_mhz: int = DEFAULT_MIN_CPU_CLOCK_MHZ,
     timeout_s: float = 4.0,
     platform_name: Optional[str] = None,
-    runner: Callable[..., Any] = subprocess.run,
+    runner: Optional[Callable[..., Any]] = None,
 ) -> HostPowerPerfStatus:
     """Query Windows WMI/CIM for BatteryStatus.PowerOnline and Win32_Processor clocks."""
     plat = platform_name if platform_name is not None else platform.system()
@@ -86,8 +86,9 @@ def query_windows_power_perf(
             query_error=None,
         )
 
+    run_fn = runner if runner is not None else subprocess.run
     try:
-        proc = runner(
+        proc = run_fn(
             ["powershell", "-NoProfile", "-Command", _WINDOWS_POWER_PERF_PS_CMD],
             capture_output=True,
             text=True,
@@ -226,7 +227,7 @@ def enforce_ac_perf_preflight(
     min_cpu_mhz: int = DEFAULT_MIN_CPU_CLOCK_MHZ,
     timeout_s: float = 4.0,
     platform_name: Optional[str] = None,
-    runner: Callable[..., Any] = subprocess.run,
+    runner: Optional[Callable[..., Any]] = None,
 ) -> Tuple[bool, HostPowerPerfStatus, str]:
     """Run opt-in AC power & CPU clock preflight guard and return ``(ok, status, message)``."""
     status = query_windows_power_perf(

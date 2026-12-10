@@ -135,7 +135,7 @@ def test_cli_require_ac_perf_flag_default_false_and_blocks_before_camera(capsys)
         patch.object(main_mod, "QApplication") as mock_qapp,
         patch.object(main_mod, "MainWindow") as mock_window,
     ):
-        rc = main_mod.main(["--require-ac-perf", "--preset", "m4_calibrated", "--record"])
+        rc = main_mod.main(["--ignore-user-settings", "--require-ac-perf", "--preset", "m4_calibrated", "--record"])
 
     assert rc == 2
     mock_qapp.assert_not_called()
@@ -143,6 +143,24 @@ def test_cli_require_ac_perf_flag_default_false_and_blocks_before_camera(capsys)
     err_out = capsys.readouterr().err
     assert "AC-PERF PREFLIGHT BLOCKED" in err_out
     assert "804 MHz" in err_out
+
+
+def test_cli_require_ac_perf_passes_on_fast_vm_without_battery_sensor():
+    vm_payload = json.dumps({"PowerOnline": None, "CurrentClockSpeed": 2445, "MaxClockSpeed": 2445})
+    with (
+        patch("aircontrol.core.power_guard.platform.system", return_value="Windows"),
+        patch("aircontrol.core.power_guard.subprocess.run", side_effect=_fake_runner(vm_payload)) as mock_run,
+        patch.object(main_mod, "QApplication") as mock_qapp,
+        patch.object(main_mod, "MainWindow") as mock_window,
+        patch("PySide6.QtCore.QTimer") as mock_qtimer,
+    ):
+        mock_qapp.return_value.exec.return_value = 0
+        mock_qtimer.return_value = MagicMock()
+        rc = main_mod.main(["--ignore-user-settings", "--require-ac-perf", "--synthetic", "--mock-backend"])
+
+    assert rc == 0
+    mock_run.assert_called_once()
+    mock_window.assert_called_once()
 
 
 def test_cli_without_require_ac_perf_never_invokes_failfast_guard():
@@ -154,7 +172,7 @@ def test_cli_without_require_ac_perf_never_invokes_failfast_guard():
     ):
         mock_qapp.return_value.exec.return_value = 0
         mock_qtimer.return_value = MagicMock()
-        rc = main_mod.main(["--preset", "m3_pinch_aware", "--synthetic", "--mock-backend"])
+        rc = main_mod.main(["--ignore-user-settings", "--preset", "m3_pinch_aware", "--synthetic", "--mock-backend"])
 
     assert rc == 0
     mock_guard.assert_not_called()

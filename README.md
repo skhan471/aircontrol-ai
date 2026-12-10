@@ -81,3 +81,4 @@ AirControl AI strictly separates **live closed-loop human-in-the-loop A/B evalua
 - **Nine-Week Development Roadmap (`M1`–`M9` CLOSED):** [`docs/DEVELOPMENT_PLAN.md`](docs/DEVELOPMENT_PLAN.md)
 - **Multi-Participant Study Protocol (`P01`–`P08`, Zero PII):** [`docs/MILESTONE_8_STUDY_PROTOCOL.md`](docs/MILESTONE_8_STUDY_PROTOCOL.md)
 - **Formal Acceptance Reports:** [M6 Phase 1](docs/MILESTONE_6_PHASE_1_ACCEPTANCE.md) · [M6 Phase 2](docs/MILESTONE_6_PHASE_2_ACCEPTANCE.md) · [M7](docs/MILESTONE_7_ACCEPTANCE.md) · [M8](docs/MILESTONE_8_ACCEPTANCE.md) · [M9](docs/MILESTONE_9_ACCEPTANCE.md)
+- **Archived Intermediate Milestone Diagnostics:** [`docs/archive/`](docs/archive/)

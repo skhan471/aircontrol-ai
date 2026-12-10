@@ -137,9 +137,9 @@ In strict adherence to scientific integrity guidelines, all diagnostic evaluatio
 
 | Candidate | Model Path | SHA-256 | Eval Seed | Frames | Learned Macro-F1 | Rule Macro-F1 | Moving False Trans Rate | Gate Verdict | Preserved Diagnostic Report |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Candidate 0** | `models/learned_intent_logistic.json` | `041a7eb...` | 44 | 2,033 | 0.3331 | 0.4497 | 25.22% (313/1,241) | **BLOCKED** | [`MILESTONE_5_PROSPECTIVE_CONFIRMATION_REPORT.md`](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai/docs/MILESTONE_5_PROSPECTIVE_CONFIRMATION_REPORT.md) |
-| **Candidate 2** | `models/learned_intent_candidate2.json` | `506a7d0...` | 45 | 2,281 | 0.4633 | 0.3315 | 16.42% (169/1,029) | **BLOCKED** | [`MILESTONE_5_FINAL_ACCEPTANCE_REPORT.md`](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai/docs/MILESTONE_5_FINAL_ACCEPTANCE_REPORT.md) |
-| **Candidate 3** | `models/learned_intent_candidate3.json` | `90eff23...` | 46 | 2,115 | 0.4479 | 0.4156 | **4.86%** (60/1,235) | **PASS** | [`MILESTONE_5_OFFLINE_ACCEPTANCE_REPORT.md`](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai/docs/MILESTONE_5_OFFLINE_ACCEPTANCE_REPORT.md) |
+| **Candidate 0** | `models/learned_intent_logistic.json` | `041a7eb...` | 44 | 2,033 | 0.3331 | 0.4497 | 25.22% (313/1,241) | **BLOCKED** | [`MILESTONE_5_PROSPECTIVE_CONFIRMATION_REPORT.md`](archive/MILESTONE_5_PROSPECTIVE_CONFIRMATION_REPORT.md) |
+| **Candidate 2** | `models/learned_intent_candidate2.json` | `506a7d0...` | 45 | 2,281 | 0.4633 | 0.3315 | 16.42% (169/1,029) | **BLOCKED** | [`MILESTONE_5_FINAL_ACCEPTANCE_REPORT.md`](archive/MILESTONE_5_FINAL_ACCEPTANCE_REPORT.md) |
+| **Candidate 3** | `models/learned_intent_candidate3.json` | `90eff23...` | 46 | 2,115 | 0.4479 | 0.4156 | **4.86%** (60/1,235) | **PASS** | [`MILESTONE_5_OFFLINE_ACCEPTANCE_REPORT.md`](MILESTONE_5_OFFLINE_ACCEPTANCE_REPORT.md) |
 
 ---
 

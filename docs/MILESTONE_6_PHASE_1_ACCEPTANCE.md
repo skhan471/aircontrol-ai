@@ -242,7 +242,7 @@ The `11.00 FPS` wall-clock rate (`90.93 ms` mean inter-frame interval) was **100
 
 ### 5.1 Alignment with Existing Design Docs & Readiness Verdict
 
-Comparing the 50,868-frame behavioral audit against [`docs/MILESTONE_6_LIVE_INTEGRATION_PLAN.md`](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai/docs/MILESTONE_6_LIVE_INTEGRATION_PLAN.md) and [`docs/MILESTONE_5_OFFLINE_ACCEPTANCE_REPORT.md`](file:///d:/Ms%20Data%20Science%20files/projects/aircontrol-ai/docs/MILESTONE_5_OFFLINE_ACCEPTANCE_REPORT.md):
+Comparing the 50,868-frame behavioral audit against [`docs/archive/MILESTONE_6_LIVE_INTEGRATION_PLAN.md`](archive/MILESTONE_6_LIVE_INTEGRATION_PLAN.md) and [`docs/MILESTONE_5_OFFLINE_ACCEPTANCE_REPORT.md`](MILESTONE_5_OFFLINE_ACCEPTANCE_REPORT.md):
 
 #### Recommendation: **`CONDITIONAL-GO`** for Phase 2 (Gated Canary / Safety-Veto Authority + Controlled A/B Pilot)
 
