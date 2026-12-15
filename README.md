@@ -3,10 +3,20 @@
 > **Adaptive Gesture Stabilization and Intent Recognition Engine for Webcam-Based Desktop Control**
 
 [![AirControl AI CI](https://github.com/skhan471/aircontrol-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/skhan471/aircontrol-ai/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.10%2B%20(3.14%20verified)-informational)](pyproject.toml)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)](docs/USER_GUIDE.md)
-[![Python](https://img.shields.io/badge/python-%3E%3D3.10%20(3.14%20verified)-informational)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Release](https://img.shields.io/badge/release-v1.0.0--rc1-orange)](https://github.com/skhan471/aircontrol-ai/releases/tag/v1.0.0-rc1)
 
 AirControl AI is a low-latency, fail-safe touchless desktop air-mouse for Windows built on standard consumer webcams, OpenCV (DirectShow), MediaPipe HandLandmarker, PySide6, NumPy, and Pydantic. It replaces noisy fingertip cursor mapping with an adaptive **Index MCP anchor + One Euro filter + pinch-onset target latching + 9-point reachability calibration** stack, paired with an optional, rigorously audited **Safety-Veto + Active-Closing learned intent arbiter** (`--intent-mode learned_canary`).
+
+## Visual Showcase
+
+![AirControl AI — Milestone 4 Preset Comparison](docs/figures/m4_comparison.png)
+
+*Four-panel benchmark comparison across control presets (`m3_pinch`, `m4_rule`, `m4_dwell`, `m4_full`, `m4_prec`, `m4_lock`): Fitts' Law target acquisition time, Shannon throughput, non-click distractor false activations, and `HOLD_STILL` stationary RMS jitter.*
+
+> **Live Demo GIF (`docs/figures/demo.gif`):** No recorded webcam demo GIF is committed yet. Once captured using [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md), drop the compressed clip (`< 5 MB`) at `docs/figures/demo.gif` and embed it here.
 
 ---
 
