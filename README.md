@@ -6,7 +6,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B%20(3.14%20verified)-informational)](pyproject.toml)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)](docs/USER_GUIDE.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v1.0.0--rc1-orange)](https://github.com/skhan471/aircontrol-ai/releases/tag/v1.0.0-rc1)
+[![Release](https://img.shields.io/badge/release-v1.0.0--rc2-orange)](https://github.com/skhan471/aircontrol-ai/releases/tag/v1.0.0-rc2)
 
 AirControl AI is a low-latency, fail-safe touchless desktop air-mouse for Windows built on standard consumer webcams, OpenCV (DirectShow), MediaPipe HandLandmarker, PySide6, NumPy, and Pydantic. It replaces noisy fingertip cursor mapping with an adaptive **Index MCP anchor + One Euro filter + pinch-onset target latching + 9-point reachability calibration** stack, paired with an optional, rigorously audited **Safety-Veto + Active-Closing learned intent arbiter** (`--intent-mode learned_canary`).
 
@@ -83,7 +83,7 @@ AirControl AI strictly separates **live closed-loop human-in-the-loop A/B evalua
 
 ## Documentation Index
 
-- **Release Notes (`v1.0.0-rc1`) & Changelog:** [`docs/RELEASE_NOTES_v1.0.0-rc1.md`](docs/RELEASE_NOTES_v1.0.0-rc1.md) · [`CHANGELOG.md`](CHANGELOG.md)
+- **Release Notes (`v1.0.0-rc2`) & Changelog:** [`docs/RELEASE_NOTES_v1.0.0-rc2.md`](docs/RELEASE_NOTES_v1.0.0-rc2.md) · [`docs/RELEASE_NOTES_v1.0.0-rc1.md`](docs/RELEASE_NOTES_v1.0.0-rc1.md) · [`CHANGELOG.md`](CHANGELOG.md)
 - **Setup, Controls, Exposure Tuning & Troubleshooting:** [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)
 - **90–120 s Video Demonstration Storyboard:** [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md)
 - **v1.1 Stretch Roadmap (Presentation Mode & Study Execution):** [`docs/ROADMAP_V1_1.md`](docs/ROADMAP_V1_1.md)

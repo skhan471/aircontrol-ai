@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aircontrol"
-version = "1.0.0rc1"
+version = "1.0.0rc2"
 description = "AirControl AI: Adaptive Gesture Stabilization and Intent Recognition Engine"
 authors = [
     { name = "AirControl AI Team" }

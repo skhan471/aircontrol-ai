@@ -1,0 +1,82 @@
+{
+  "schema_version": "1.0",
+  "release_tag": "v1.0.0-rc2",
+  "pep440_version": "1.0.0rc2",
+  "generated_at_utc": "2026-12-16 13:29:19 UTC",
+  "platform": "win64",
+  "pyinstaller_version": "6.22.3",
+  "bundle_file_count": 256,
+  "zip_member_count": 256,
+  "bundle_total_bytes": 374021921,
+  "smoke_checks_passed": true,
+  "smoke_summary": {
+    "smoke_help": {
+      "exit_code": 0,
+      "duration_s": 3.2,
+      "passed": true
+    },
+    "smoke_default_safe": {
+      "exit_code": 0,
+      "duration_s": 5.27,
+      "frames_recorded": 8,
+      "preset": "m4_calibrated",
+      "intent_mode": "rule",
+      "all_frames_disabled": true,
+      "passed": true
+    },
+    "smoke_learned_canary": {
+      "exit_code": 0,
+      "duration_s": 3.61,
+      "frames_recorded": 8,
+      "arbiter_frames": 8,
+      "bundled_candidate3_sha_verified": true,
+      "all_frames_disabled": true,
+      "passed": true
+    }
+  },
+  "frozen_guardrails": {
+    "default_intent_enabled": false,
+    "default_intent_mode": "rule",
+    "default_shadow_mode": false,
+    "candidate3_sha256_verified": true,
+    "candidate3_expected_sha256": "90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60"
+  },
+  "artifacts": {
+    "release_zip": {
+      "relative_path": "dist/AirControlAI-v1.0.0-rc2-win64.zip",
+      "description": "Distributable Windows x64 standalone release archive (git-ignored)",
+      "bytes": 151652856,
+      "sha256": "44e578092e3289c3ac526165065044b620c7a6212746d3105c4526a6feb50dd7"
+    },
+    "windows_executable": {
+      "relative_path": "dist/AirControlAI/AirControlAI.exe",
+      "description": "PyInstaller 6.22.3 standalone Windows launcher executable (git-ignored)",
+      "bytes": 8174286,
+      "sha256": "42f52e992bed98014a6c66b60c2e61cb8a76cc04445d9a0d60724ea2780efcca"
+    },
+    "bundled_candidate3_model": {
+      "relative_path": "dist/AirControlAI/_internal/models/learned_intent_candidate3.json",
+      "description": "Bundled frozen Candidate 3 learned intent weights",
+      "bytes": 2193,
+      "sha256": "90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60"
+    },
+    "bundled_hand_landmarker": {
+      "relative_path": "dist/AirControlAI/_internal/models/hand_landmarker.task",
+      "description": "Bundled MediaPipe HandLandmarker float16 task asset",
+      "bytes": 7819105,
+      "sha256": "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
+    },
+    "repo_candidate3_model": {
+      "relative_path": "models/learned_intent_candidate3.json",
+      "description": "Tracked repository frozen Candidate 3 learned intent weights",
+      "bytes": 2193,
+      "sha256": "90eff236320be5f5ae0caebdcb5bbec8e7b9d963c33a77db744e16f3ea4f7a60"
+    },
+    "repo_reference_calibration": {
+      "relative_path": "configs/reachability_calibration_run3.json",
+      "description": "Tracked 9/9 reachability calibration reference profile",
+      "bytes": 5494,
+      "sha256": "0256e1e0ff2ebecc92be37658897f704950ba08b3eb5c69af13fc1a74997b8ed"
+    }
+  }
+}

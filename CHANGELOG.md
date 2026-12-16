@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.0.0-rc2] - 2026-12-16
+
+### Reliability Hardening, Win32 Input Diagnostics & Windows RC2 Packaging
+- **Fail-Closed Hand Detector Guard (`aircontrol/vision/detector.py`, `aircontrol/ui/main_window.py`, `aircontrol/ui/dashboard.py`):** Suppressed synthetic landmark emission on physical cameras when MediaPipe or `models/hand_landmarker.task` is unavailable, blocked `ARM DESKTOP CONTROL` fail-closed, and surfaced a red HUD detector warning banner.
+- **Win32 `SendInput` Hardening & UIPI Warning (`aircontrol/control/windows.py`, `aircontrol/ui/dashboard.py`):** Added 64-bit safe `ctypes` signatures, `SendInput` return-code / `ctypes.get_last_error()` checks, `SetCursorPos` cursor-move fallback, and rate-limited UIPI (`ERROR_ACCESS_DENIED`) diagnostic warnings.
+- **Interactive `m4_calibrated` Default & Deep-Contact Pinch Fix (`aircontrol/gestures/pinch.py`, `aircontrol/main.py`, `aircontrol/core/settings_store.py`, `aircontrol/ui/settings_dialog.py`):** Promoted `m4_calibrated` as the interactive CLI/`UserSettings` default while preserving frozen `AppConfig().intent == (False, "rule", False)` and `m3_pinch_aware`, and added single-frame deep-contact 3D Z-clamp support for 15 FPS taps while rejecting soft 2D noise.
+- **Packaging, Licensing & CI:** Added MIT [`LICENSE`](LICENSE), README hero showcase, clean-checkout CI fixes, and rebuilt `dist/AirControlAI-v1.0.0-rc2-win64.zip` (`151,652,856` B, [`reports/release_v1.0.0-rc2_manifest.json`](reports/release_v1.0.0-rc2_manifest.json), `3/3` isolated `.exe` smoke checks PASS).
+
+---
+
 ## [1.0.0-rc1] - 2026-11-30
 
 First release candidate closing the complete 9-week AirControl AI engineering and research roadmap (Milestones 1–9).

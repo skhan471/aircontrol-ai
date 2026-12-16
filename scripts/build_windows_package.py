@@ -197,7 +197,7 @@ def run_exe_smoke_tests(exe_path: Path = EXE_PATH, target_frames: int = 8) -> Di
             raise RuntimeError(f"--help smoke failed (rc={p_help.returncode}): {p_help.stderr}")
         print(f"[SMOKE 1/3] --help -> PASS (rc=0, {results['smoke_help']['duration_s']}s)")
 
-        # Smoke 2: Default safe startup (m3_pinch_aware, rule, DISABLED) from isolated cwd
+        # Smoke 2: Default safe startup (m4_calibrated interactive default, rule, DISABLED) from isolated cwd
         out_default = tmp_dir / "smoke_default.jsonl"
         t0 = time.perf_counter()
         p_def = subprocess.run(
@@ -229,9 +229,9 @@ def run_exe_smoke_tests(exe_path: Path = EXE_PATH, target_frames: int = 8) -> Di
         )
         def_ok = (
             p_def.returncode == 0
-            and hdr_def.get("preset") == "m3_pinch_aware"
+            and hdr_def.get("preset") == "m4_calibrated"
             and intent_cfg_def.get("mode") == "rule"
-            and intent_cfg_def.get("enabled") is False
+            and intent_cfg_def.get("shadow_mode") is False
             and all_disabled_def
         )
         results["smoke_default_safe"] = {
