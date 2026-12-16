@@ -141,7 +141,7 @@ class UserSettings(BaseModel):
         description="Manual DirectShow exposure integer (typically -6 to -3 for 30 FPS indoors)",
     )
     preset: PresetName = Field(
-        default="m3_pinch_aware",
+        default="m4_calibrated",
         description="Active control/filter preset",
     )
     calibration_file: Optional[str] = Field(

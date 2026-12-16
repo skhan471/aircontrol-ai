@@ -36,7 +36,11 @@ def _safe_float_opt(val: object) -> Optional[float]:
 class HandLandmarkDetector:
     """Production-grade MediaPipe HandLandmarker wrapper with latency profiling."""
 
-    def __init__(self, config: Optional[TrackingConfig] = None) -> None:
+    def __init__(
+        self,
+        config: Optional[TrackingConfig] = None,
+        allow_synthetic_output: bool = True,
+    ) -> None:
         self.config = config or TrackingConfig()
         self._backend_type: str = "none"
         self._mp_detector = None
@@ -44,6 +48,8 @@ class HandLandmarkDetector:
         self._rgb_buffer: Optional[np.ndarray] = None
         self._is_closed: bool = False
         self._last_timestamp_ms: int = 0
+        self._allow_synthetic_output: bool = bool(allow_synthetic_output)
+        self._init_error: Optional[str] = None
         self._init_detector()
 
     def _init_detector(self) -> None:
@@ -60,6 +66,7 @@ class HandLandmarkDetector:
                     model_complexity=self.config.model_complexity,
                 )
                 self._backend_type = "solutions"
+                self._init_error = None
                 logger.info("Initialized MediaPipe Hands using Solutions API")
                 return
         except Exception as e:
@@ -85,18 +92,47 @@ class HandLandmarkDetector:
                 )
                 self._mp_detector = mp_vision.HandLandmarker.create_from_options(options)
                 self._backend_type = "tasks"
+                self._init_error = None
                 logger.info("Initialized MediaPipe HandLandmarker using Tasks API (VIDEO mode)")
                 return
+            self._init_error = (
+                f"Hand landmarker model missing at '{model_path}'. "
+                "Place models/hand_landmarker.task in the repository or run the bundled AirControlAI.exe."
+            )
+            logger.error(self._init_error)
         except Exception as e:
-            logger.warning(f"Could not load MediaPipe tasks API: {e}")
+            self._init_error = f"MediaPipe HandLandmarker initialization failed: {e}"
+            logger.error(self._init_error)
 
-        logger.info("Operating HandLandmarkDetector in simulation / mock-capable mode")
+        if self._init_error is None:
+            self._init_error = "MediaPipe hand landmark backend unavailable; real-hand tracking disabled."
         self._backend_type = "mock"
+        if self._allow_synthetic_output:
+            logger.info("Operating HandLandmarkDetector in simulation / mock-capable mode")
+        else:
+            logger.error(
+                "HandLandmarkDetector fell back to mock mode on a physical camera stream; "
+                "synthetic hand output is suppressed (fail-closed)."
+            )
 
     @property
     def backend_type(self) -> str:
         """Current detector backend: 'solutions', 'tasks', or 'mock'."""
         return self._backend_type
+
+    @property
+    def init_error(self) -> Optional[str]:
+        """Diagnostic message explaining why real MediaPipe initialization failed, if any."""
+        return self._init_error
+
+    @property
+    def allow_synthetic_output(self) -> bool:
+        """True if synthetic landmarks may be emitted when operating in mock backend mode."""
+        return self._allow_synthetic_output
+
+    def set_allow_synthetic_output(self, allow: bool) -> None:
+        """Enable or disable synthetic landmark output (must be False for live physical cameras)."""
+        self._allow_synthetic_output = bool(allow)
 
     def detect(self, packet: FramePacket) -> LandmarkPacket:
         """Detect hand landmarks on a captured FramePacket.
@@ -125,7 +161,10 @@ class HandLandmarkDetector:
             ts_ms = int(packet.t_capture_end_ns / 1_000_000)
             detected_hands = self._detect_tasks(packet.image, timestamp_ms=ts_ms)
         elif self._backend_type == "mock":
-            detected_hands = self._detect_synthetic(packet)
+            if self._allow_synthetic_output:
+                detected_hands = self._detect_synthetic(packet)
+            else:
+                detected_hands = []
 
         t_infer_end = time.perf_counter_ns()
 

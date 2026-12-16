@@ -73,6 +73,8 @@ class MetricsDashboard(QWidget):
         self._veto_click_count: int = 0
         self._static_hover_remapped_count: int = 0
         self._exposure_warning_active: bool = False
+        self._detector_warning_active: bool = False
+        self._input_warning_active: bool = False
         self._is_paused: bool = False
 
         outer_layout = QVBoxLayout(self)
@@ -128,6 +130,42 @@ class MetricsDashboard(QWidget):
         )
         self.exposure_warning_badge.setVisible(False)
         layout.addWidget(self.exposure_warning_badge)
+
+        # 2b. Detector Fail-Closed Warning Badge (shown when MediaPipe is unavailable on a real camera)
+        self.detector_warning_badge = QLabel("")
+        self.detector_warning_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.detector_warning_badge.setWordWrap(True)
+        self.detector_warning_badge.setStyleSheet(
+            """
+            background-color: #4a0d0d;
+            color: #ff8a80;
+            font-size: 11px;
+            font-weight: bold;
+            padding: 6px;
+            border: 1px solid #d32f2f;
+            border-radius: 4px;
+            """
+        )
+        self.detector_warning_badge.setVisible(False)
+        layout.addWidget(self.detector_warning_badge)
+
+        # 2c. OS Input Injection Warning Badge (shown when Win32 SendInput / SetCursorPos fails)
+        self.input_warning_badge = QLabel("")
+        self.input_warning_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.input_warning_badge.setWordWrap(True)
+        self.input_warning_badge.setStyleSheet(
+            """
+            background-color: #4a0d0d;
+            color: #ffab91;
+            font-size: 11px;
+            font-weight: bold;
+            padding: 6px;
+            border: 1px solid #e64a19;
+            border-radius: 4px;
+            """
+        )
+        self.input_warning_badge.setVisible(False)
+        layout.addWidget(self.input_warning_badge)
 
         # 3. Calibration Health Badge
         self.calibration_badge = QLabel("Calibration: DEFAULT (Uncalibrated)")
@@ -269,6 +307,47 @@ class MetricsDashboard(QWidget):
     def exposure_warning_active(self) -> bool:
         """True when DirectShow auto-exposure slowdown warning badge is active."""
         return self._exposure_warning_active
+
+    @property
+    def detector_warning_active(self) -> bool:
+        """True when real-camera fail-closed detector error banner is active."""
+        return self._detector_warning_active
+
+    @property
+    def input_warning_active(self) -> bool:
+        """True when Win32 OS input injection failure warning badge is active."""
+        return self._input_warning_active
+
+    def set_detector_status(
+        self,
+        backend_type: str,
+        init_error: Optional[str] = None,
+        is_synthetic_camera: bool = False,
+    ) -> None:
+        """Surface fail-closed warning if real-hand MediaPipe detector fell back to mock on a physical camera."""
+        if backend_type == "mock" and not is_synthetic_camera:
+            detail = init_error or "models/hand_landmarker.task missing or MediaPipe unavailable"
+            self._detector_warning_active = True
+            self.detector_warning_badge.setText(
+                f"HAND TRACKER UNAVAILABLE (FAIL-CLOSED): {detail} — Live OS control blocked."
+            )
+            self.detector_warning_badge.setVisible(True)
+        else:
+            self._detector_warning_active = False
+            self.detector_warning_badge.setText("")
+            self.detector_warning_badge.setVisible(False)
+
+    def set_input_error(self, error_message: Optional[str]) -> None:
+        """Surface or clear Win32 SendInput / SetCursorPos error warnings in the HUD."""
+        cleaned = (error_message or "").strip()
+        if cleaned:
+            self._input_warning_active = True
+            self.input_warning_badge.setText(f"OS INPUT ERROR: {cleaned}")
+            self.input_warning_badge.setVisible(True)
+        else:
+            self._input_warning_active = False
+            self.input_warning_badge.setText("")
+            self.input_warning_badge.setVisible(False)
 
     @property
     def veto_click_count(self) -> int:

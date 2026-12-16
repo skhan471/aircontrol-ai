@@ -177,25 +177,32 @@ class PinchDetector:
                 dist_world = float(np.sqrt(dxy_world ** 2 + dz_world ** 2))
                 if np.isfinite(dist_world):
                     norm_dist = dist_world / palm_scale_world
-                    # Bound unreliable monocular Z-depth inflation at peripheral camera angles
-                    # when 2D image landmarks clearly support pinch closure
-                    if (
-                        self.depth_consistency_enabled
-                        and d2d_valid is not None
-                        and d2d_valid <= (self.press_threshold * 0.85)
-                        and (
-                            self._prev_2d_distance is None
-                            or self._prev_2d_distance <= self.press_threshold
-                        )
-                        and d2d_valid < norm_dist
-                    ):
-                        dz_ratio = dz_world / palm_scale_world
-                        if dz_ratio > self.max_depth_ratio:
-                            dz_bounded = self.max_depth_ratio * palm_scale_world
-                            norm_dist = (
-                                float(np.sqrt(dxy_world ** 2 + dz_bounded ** 2))
-                                / palm_scale_world
+                    # Bound unreliable monocular Z-depth inflation at peripheral/oblique camera angles
+                    # when 2D image landmarks clearly support pinch closure:
+                    # - Standard 2-frame support (prev_2d <= press_threshold and d2d <= 0.85 * press_threshold), OR
+                    # - Unambiguous deep fingertip contact in both 2D pixels and 3D XY (recovers fast 1-frame
+                    #   taps at ~15 FPS without triggering on soft single-frame 2D noise spikes).
+                    if self.depth_consistency_enabled and d2d_valid is not None and d2d_valid < norm_dist:
+                        dxy_ratio = dxy_world / palm_scale_world
+                        two_frame_2d_support = (
+                            d2d_valid <= (self.press_threshold * 0.85)
+                            and (
+                                self._prev_2d_distance is None
+                                or self._prev_2d_distance <= self.press_threshold
                             )
+                        )
+                        deep_contact_1f_support = (
+                            d2d_valid <= (self.press_threshold * 0.65)
+                            and dxy_ratio <= 0.12
+                        )
+                        if two_frame_2d_support or deep_contact_1f_support:
+                            dz_ratio = dz_world / palm_scale_world
+                            if dz_ratio > self.max_depth_ratio:
+                                dz_bounded = self.max_depth_ratio * palm_scale_world
+                                norm_dist = (
+                                    float(np.sqrt(dxy_world ** 2 + dz_bounded ** 2))
+                                    / palm_scale_world
+                                )
 
                     self._last_normalized_distance = norm_dist
                     self._last_coordinate_representation = "world_3d"

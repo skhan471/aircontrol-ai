@@ -214,20 +214,20 @@ def test_precedence_defaults_lt_settings_json_lt_cli(tmp_path):
     settings_file = tmp_path / "settings.json"
     store = UserSettingsStore(path=settings_file)
 
-    # Layer 1: No settings.json + no explicit CLI -> safe defaults
+    # Layer 1: No settings.json + no explicit CLI -> safe defaults (m4_calibrated interactive default, rule intent mode)
     args_empty = parse_args([])
     cfg_def, eff_def, cal_def, ac_def, _ = resolve_runtime_config(args_empty, settings_store=store)
-    assert cfg_def.preset == "m3_pinch_aware"
+    assert cfg_def.preset == "m4_calibrated"
     assert cfg_def.camera.device_index == 0
     assert cfg_def.camera.width == 640
     assert cfg_def.camera.height == 480
     assert cfg_def.camera.target_fps == 30
     assert cfg_def.camera.exposure is None
     assert cfg_def.intent.mode == "rule"
-    assert cfg_def.intent.enabled is False
+    assert cfg_def.intent.shadow_mode is False
     assert cal_def is None
     assert ac_def is False
-    assert eff_def.preset == "m3_pinch_aware"
+    assert eff_def.preset == "m4_calibrated"
 
     # Layer 2: settings.json overrides hardcoded safe defaults
     store.save(
@@ -238,14 +238,14 @@ def test_precedence_defaults_lt_settings_json_lt_cli(tmp_path):
             camera_fps=60,
             exposure_mode="manual",
             manual_exposure=-4,
-            preset="m4_calibrated",
+            preset="m4_full",
             calibration_file="configs/reachability_calibration_run3.json",
             intent_mode="learned_canary",
             require_ac_perf=True,
         )
     )
     cfg_saved, eff_saved, cal_saved, ac_saved, _ = resolve_runtime_config(parse_args([]), settings_store=store)
-    assert cfg_saved.preset == "m4_calibrated"
+    assert cfg_saved.preset == "m4_full"
     assert cfg_saved.camera.device_index == 2
     assert cfg_saved.camera.width == 1280
     assert cfg_saved.camera.height == 720
@@ -304,13 +304,14 @@ def test_ignore_user_settings_flag_isolates_scripted_runs(tmp_path):
     # --ignore-user-settings ignores everything in settings.json
     args_ign = parse_args(["--ignore-user-settings"])
     cfg_ign, _, cal_ign, ac_ign, _ = resolve_runtime_config(args_ign, settings_store=store)
-    assert cfg_ign.preset == "m3_pinch_aware"
+    assert cfg_ign.preset == "m4_calibrated"
     assert cfg_ign.camera.device_index == 0
     assert cfg_ign.camera.width == 640
     assert cfg_ign.camera.height == 480
     assert cfg_ign.camera.target_fps == 30
     assert cfg_ign.camera.exposure is None
     assert cfg_ign.intent.mode == "rule"
+    assert cfg_ign.intent.shadow_mode is False
     assert cal_ign is None
     assert ac_ign is False
 

@@ -500,7 +500,10 @@ class MainWindow(QMainWindow):
             grace_period_s=self.config.safety.tracking_loss_grace_ms / 1000.0,
             reacquisition_hold_s=self.config.safety.reacquisition_open_ms / 1000.0,
         )
-        self.detector = HandLandmarkDetector(self.config.tracking)
+        self.detector = HandLandmarkDetector(
+            self.config.tracking,
+            allow_synthetic_output=(self.config.camera.device_index < 0),
+        )
 
         # Build coordinate mapper, gestures, filters, intent/arbiter, and dispatcher
         self.dispatcher: Optional[ActionDispatcher] = None
@@ -738,6 +741,12 @@ class MainWindow(QMainWindow):
             invalidation_reason=self.config.mapping.calibration_invalidation_reason,
         )
         self.dashboard.set_intent_mode_display(self._active_intent_mode())
+        self.dashboard.set_detector_status(
+            backend_type=self.detector.backend_type,
+            init_error=getattr(self.detector, "init_error", None),
+            is_synthetic_camera=(self.config.camera.device_index < 0),
+        )
+        self.dashboard.set_input_error(getattr(self.action_backend, "last_input_error", None))
 
     def _apply_dark_theme(self) -> None:
         """Apply modern dark CSS stylesheet."""
@@ -931,10 +940,13 @@ class MainWindow(QMainWindow):
                 self.dispatcher.reset_for_camera_reconnect()
             if val == -1:
                 logger.info("User explicitly switched to Simulated Stream mode")
+                self.detector.set_allow_synthetic_output(True)
                 self.capture_thread.change_camera(-1, force_synthetic=True)
             else:
                 logger.info(f"User switched to physical camera device {val}")
+                self.detector.set_allow_synthetic_output(False)
                 self.capture_thread.change_camera(val, force_synthetic=False)
+            self._sync_dashboard_static_badges()
 
     def _on_reconnect_camera_clicked(self) -> None:
         """Trigger an explicit camera reconnection / restart."""
@@ -946,9 +958,12 @@ class MainWindow(QMainWindow):
             if self.dispatcher is not None:
                 self.dispatcher.reset_for_camera_reconnect()
             if val == -1:
+                self.detector.set_allow_synthetic_output(True)
                 self.capture_thread.change_camera(-1, force_synthetic=True)
             else:
+                self.detector.set_allow_synthetic_output(False)
                 self.capture_thread.change_camera(val, force_synthetic=False)
+            self._sync_dashboard_static_badges()
 
     def _reset_arm_button_disarmed(self) -> None:
         """Reset ARM toggle button visuals to disarmed safe state."""
@@ -967,6 +982,22 @@ class MainWindow(QMainWindow):
             self._reset_arm_button_disarmed()
             self._status_bar.showMessage("Desktop Control DISARMED - Safe Mode Active")
         else:
+            # Fail-closed guard: never allow live OS control on a physical camera when MediaPipe
+            # failed to load (prevents mock/synthetic landmarks from hijacking the real cursor).
+            if self.detector.backend_type == "mock" and not self.capture_thread.is_synthetic:
+                detail = getattr(self.detector, "init_error", None) or "MediaPipe hand model unavailable"
+                logger.error("Blocked ARM DESKTOP CONTROL (fail-closed): %s", detail)
+                self.dashboard.set_detector_status(
+                    backend_type=self.detector.backend_type,
+                    init_error=detail,
+                    is_synthetic_camera=False,
+                )
+                self._status_bar.setStyleSheet("background-color: #4a0000; color: #ff8888; font-weight: bold;")
+                self._status_bar.showMessage(
+                    f"Cannot ARM: Hand tracker unavailable ({detail})"
+                )
+                return
+
             if self.coordinator.state == ControlState.EMERGENCY_STOP:
                 self.coordinator.reset_emergency_stop()
 
@@ -1080,6 +1111,7 @@ class MainWindow(QMainWindow):
 
         # 3. Reconfigure camera thread (device, resolution, FPS, DirectShow manual/auto exposure)
         self._camera_metadata_synced = False
+        self.detector.set_allow_synthetic_output(self.config.camera.device_index < 0)
         self.capture_thread.reconfigure(
             self.config.camera,
             force_synthetic=(self.config.camera.device_index < 0),
@@ -1239,10 +1271,19 @@ class MainWindow(QMainWindow):
             static_hover_remapped_count=self._static_hover_remapped_count,
             paused=self._pipeline_paused,
         )
+        backend_err = getattr(self.action_backend, "last_input_error", None)
+        self.dashboard.set_input_error(backend_err)
 
         # 3. Update status bar with accurate latency labeling and hardware warnings
         cam_err = self.capture_thread.last_error
-        if cam_err:
+        if backend_err and current_state == ControlState.ACTIVE_CONTROL:
+            self._status_bar.setStyleSheet("background-color: #4a0d0d; color: #ffab91; font-weight: bold;")
+            self._status_bar.showMessage(f"OS Input Error: {backend_err}")
+        elif self.detector.backend_type == "mock" and not self.capture_thread.is_synthetic:
+            detail = getattr(self.detector, "init_error", None) or "models/hand_landmarker.task missing"
+            self._status_bar.setStyleSheet("background-color: #4a0d0d; color: #ff8a80; font-weight: bold;")
+            self._status_bar.showMessage(f"Hand Tracker Unavailable (Fail-Closed): {detail}")
+        elif cam_err:
             self._status_bar.setStyleSheet("background-color: #382400; color: #ffcc00;")
             self._status_bar.showMessage(f"Camera Warning: {cam_err} (Click 'Reconnect' to retry)")
         elif current_state == ControlState.EMERGENCY_STOP:

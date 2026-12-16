@@ -67,9 +67,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
             "m4_pinch_lock",
             "m4_calibrated",
         ],
-        default="m3_pinch_aware",
+        default="m4_calibrated",
         action=_TrackExplicitAction,
-        help="Preset configuration (default: m3_pinch_aware)",
+        help="Preset configuration (default: m4_calibrated)",
     )
     parser.add_argument("--camera", type=int, default=0, action=_TrackExplicitAction, help="Camera device index (default: 0, -1 for synthetic)")
     parser.add_argument("--exposure", type=float, default=None, action=_TrackExplicitAction, help="Camera exposure value (device dependent)")

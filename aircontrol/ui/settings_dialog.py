@@ -51,8 +51,8 @@ COMMON_RESOLUTIONS: Tuple[Tuple[int, int], ...] = (
 
 PRESET_LABELS = {
     "m2_default": "m2_default — Basic Air-Mouse (Raw + Latch)",
-    "m3_pinch_aware": "m3_pinch_aware — Frozen M3 One Euro + Pinch Latch (Safe Default)",
-    "m4_calibrated": "m4_calibrated — M4 Precision + Reachability Calibration",
+    "m3_pinch_aware": "m3_pinch_aware — Frozen M3 One Euro + Pinch Latch (Benchmark Baseline)",
+    "m4_calibrated": "m4_calibrated — M4 Precision + Depth-Consistent Pinch (Default)",
     "m4_full": "m4_full — M4 Full (Rule Intent + Dwell + Pinch)",
 }
 
@@ -366,7 +366,7 @@ class SettingsDialog(QDialog):
             camera_fps=int(self.fps_spin.value()),
             exposure_mode=cast(ExposureMode, str(self.exposure_mode_combo.currentData() or "auto")),
             manual_exposure=int(self.exposure_spin.value()),
-            preset=cast(PresetName, str(self.preset_combo.currentData() or "m3_pinch_aware")),
+            preset=cast(PresetName, str(self.preset_combo.currentData() or "m4_calibrated")),
             calibration_file=self.calib_path_edit.text().strip() or None,
             intent_mode=cast(IntentModeType, str(self.intent_mode_combo.currentData() or "rule")),
             intent_model_path=self.model_path_edit.text().strip(),

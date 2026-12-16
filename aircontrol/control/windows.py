@@ -6,7 +6,8 @@ import atexit
 import ctypes
 import sys
 import threading
-from typing import Tuple
+import time
+from typing import Any, Optional, Tuple
 
 from aircontrol.control.backend import ActionBackend, MouseButton
 from aircontrol.core.logger import get_logger
@@ -20,6 +21,10 @@ SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 SM_CXSCREEN = 0
 SM_CYSCREEN = 1
+
+# Win32 Error Codes
+ERROR_ACCESS_DENIED = 5
+ERROR_INVALID_PARAMETER = 87
 
 # SendInput Constants
 INPUT_MOUSE = 0
@@ -61,6 +66,42 @@ class INPUT(ctypes.Structure):
 _DPI_INITIALIZED: bool = False
 
 
+def _format_win32_error(err_code: int) -> str:
+    """Return a concise, human-actionable diagnostic message for a Win32 error code."""
+    if err_code == ERROR_ACCESS_DENIED:
+        return (
+            "Win32 error 5 (Access Denied / UIPI) — foreground window may be elevated (Admin); "
+            "focus a standard window or run AirControl AI as Administrator"
+        )
+    if err_code == ERROR_INVALID_PARAMETER:
+        return "Win32 error 87 (Invalid Parameter)"
+    if err_code == 0:
+        return "Win32 error 0 (SendInput blocked by OS/UIPI or secure desktop)"
+    return f"Win32 error {err_code}"
+
+
+def _configure_user32_signatures(user32: Any) -> None:
+    """Attach explicit 64-bit safe ctypes argtypes/restype to Win32 user32 calls."""
+    try:
+        if hasattr(user32, "SendInput"):
+            user32.SendInput.argtypes = [ctypes.c_uint, ctypes.POINTER(INPUT), ctypes.c_int]
+            user32.SendInput.restype = ctypes.c_uint
+    except Exception:
+        pass
+    try:
+        if hasattr(user32, "SetCursorPos"):
+            user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+            user32.SetCursorPos.restype = ctypes.c_bool
+    except Exception:
+        pass
+    try:
+        if hasattr(user32, "SetProcessDpiAwarenessContext"):
+            user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+            user32.SetProcessDpiAwarenessContext.restype = ctypes.c_bool
+    except Exception:
+        pass
+
+
 def init_process_dpi_awareness() -> bool:
     """Configure per-monitor DPI awareness once before creating UI windows or screen coords."""
     global _DPI_INITIALIZED
@@ -70,12 +111,22 @@ def init_process_dpi_awareness() -> bool:
     _DPI_INITIALIZED = True
     try:
         # Preferred on Windows 10 (1703+) & Windows 11: Per-Monitor V2 context (-4)
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        _configure_user32_signatures(user32)
         context_v2 = ctypes.c_void_p(-4)
-        if hasattr(ctypes.windll.user32, "SetProcessDpiAwarenessContext"):
-            ret = ctypes.windll.user32.SetProcessDpiAwarenessContext(context_v2)
-            if ret != 0:
+        if hasattr(user32, "SetProcessDpiAwarenessContext"):
+            ctypes.set_last_error(0)
+            ret = user32.SetProcessDpiAwarenessContext(context_v2)
+            if ret:
                 logger.info("Per-Monitor DPI awareness (V2) successfully configured via SetProcessDpiAwarenessContext.")
                 return True
+            err = int(ctypes.get_last_error())
+            if err == ERROR_ACCESS_DENIED:
+                logger.info(
+                    "Process DPI awareness already locked by host/Qt manifest (SetProcessDpiAwarenessContext error 5)."
+                )
+                return True
+            logger.debug(f"SetProcessDpiAwarenessContext returned 0 ({_format_win32_error(err)}); trying fallback.")
     except Exception as e:
         logger.debug(f"SetProcessDpiAwarenessContext not available, falling back: {e}")
 
@@ -103,31 +154,76 @@ def init_process_dpi_awareness() -> bool:
 class WindowsActionBackend(ActionBackend):
     """Windows action backend using SendInput with multi-monitor virtual desktop coordinates."""
 
-    def __init__(self) -> None:
-        init_process_dpi_awareness()
+    def __init__(
+        self,
+        user32: Optional[Any] = None,
+        error_log_interval_s: float = 5.0,
+    ) -> None:
+        if user32 is None:
+            init_process_dpi_awareness()
+            self._user32: Any = ctypes.WinDLL("user32", use_last_error=True)
+            _configure_user32_signatures(self._user32)
+        else:
+            self._user32 = user32
         self._commit_lock = threading.RLock()
         self._safety_gate = None
-        self._user32 = ctypes.windll.user32
         self._held_buttons: set[MouseButton] = set()
+        self._error_log_interval_s: float = max(0.0, float(error_log_interval_s))
+        self._last_error_log_mono: float = 0.0
+        self._send_input_failures: int = 0
+        self._set_cursor_pos_fallbacks: int = 0
+        self._last_input_error_code: int = 0
+        self._last_input_error_message: Optional[str] = None
 
-        # Register atexit as supplementary protection against hung clicks
-        atexit.register(self.release_all)
+        # Register atexit as supplementary protection against hung clicks (real OS backend only)
+        if user32 is None:
+            atexit.register(self.release_all)
+
+    @property
+    def send_input_failures(self) -> int:
+        """Cumulative count of SendInput calls that failed to inject an event."""
+        return self._send_input_failures
+
+    @property
+    def set_cursor_pos_fallbacks(self) -> int:
+        """Cumulative count of move_cursor calls recovered via SetCursorPos fallback."""
+        return self._set_cursor_pos_fallbacks
+
+    @property
+    def last_input_error_code(self) -> int:
+        """Most recent Win32 error code observed from a failed OS input call (0 if healthy)."""
+        return self._last_input_error_code
+
+    @property
+    def last_input_error(self) -> Optional[str]:
+        """Human-readable diagnostic for the most recent OS input failure, or None when healthy."""
+        return self._last_input_error_message
+
+    def _log_input_warning(self, message: str) -> None:
+        """Emit rate-limited WARNING logs so SendInput failures are visible without flooding."""
+        now_mono = time.monotonic()
+        if (
+            self._last_error_log_mono == 0.0
+            or (now_mono - self._last_error_log_mono) >= self._error_log_interval_s
+        ):
+            self._last_error_log_mono = now_mono
+            logger.warning(message)
 
     def get_screen_bounds(self) -> Tuple[int, int, int, int]:
         """Obtain virtual desktop bounding rectangle (origin_x, origin_y, width, height) in pixels.
 
         Supports negative monitor origins (e.g. secondary monitor to the left or top).
         """
-        vx = self._user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
-        vy = self._user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
-        vw = self._user32.GetSystemMetrics(SM_CXVIRTUALSCREEN)
-        vh = self._user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
+        vx = int(self._user32.GetSystemMetrics(SM_XVIRTUALSCREEN))
+        vy = int(self._user32.GetSystemMetrics(SM_YVIRTUALSCREEN))
+        vw = int(self._user32.GetSystemMetrics(SM_CXVIRTUALSCREEN))
+        vh = int(self._user32.GetSystemMetrics(SM_CYVIRTUALSCREEN))
 
         # Fallback to primary screen metrics if virtual screen values are unpopulated
         if vw <= 0 or vh <= 0:
             vx, vy = 0, 0
-            vw = self._user32.GetSystemMetrics(SM_CXSCREEN)
-            vh = self._user32.GetSystemMetrics(SM_CYSCREEN)
+            vw = int(self._user32.GetSystemMetrics(SM_CXSCREEN))
+            vh = int(self._user32.GetSystemMetrics(SM_CYSCREEN))
 
         return (vx, vy, max(1, vw), max(1, vh))
 
@@ -136,13 +232,16 @@ class WindowsActionBackend(ActionBackend):
         _, _, vw, vh = self.get_screen_bounds()
         return (vw, vh)
 
+    def _clamp_virtual_coords(self, x: int, y: int) -> Tuple[int, int, int, int, int, int]:
+        """Clamp target pixel coordinates within virtual desktop bounds and return bounds tuple."""
+        vx, vy, vw, vh = self.get_screen_bounds()
+        clamped_x = max(vx, min(vx + vw - 1, int(x)))
+        clamped_y = max(vy, min(vy + vh - 1, int(y)))
+        return clamped_x, clamped_y, vx, vy, vw, vh
+
     def _to_normalized_virtual_coords(self, x: int, y: int) -> Tuple[int, int]:
         """Map absolute virtual screen pixel coordinates to normalized SendInput range [0, 65535]."""
-        vx, vy, vw, vh = self.get_screen_bounds()
-
-        # Clamp pixels within virtual desktop bounds
-        clamped_x = max(vx, min(vx + vw - 1, x))
-        clamped_y = max(vy, min(vy + vh - 1, y))
+        clamped_x, clamped_y, vx, vy, vw, vh = self._clamp_virtual_coords(x, y)
 
         norm_x = int(round(((clamped_x - vx) * 65535.0) / max(1.0, float(vw - 1))))
         norm_y = int(round(((clamped_y - vy) * 65535.0) / max(1.0, float(vh - 1))))
@@ -152,8 +251,8 @@ class WindowsActionBackend(ActionBackend):
             max(0, min(65535, norm_y)),
         )
 
-    def _send_mouse_event(self, flags: int, dx: int = 0, dy: int = 0, mouse_data: int = 0) -> None:
-        """Issue input injection via Windows SendInput API."""
+    def _send_mouse_event(self, flags: int, dx: int = 0, dy: int = 0, mouse_data: int = 0) -> bool:
+        """Issue input injection via Windows SendInput API and capture Win32 LastError on failure."""
         inp = INPUT()
         inp.type = INPUT_MOUSE
         inp.u.mi.dx = dx
@@ -163,21 +262,55 @@ class WindowsActionBackend(ActionBackend):
         inp.u.mi.time = 0
         inp.u.mi.dwExtraInfo = 0
 
-        res = self._user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-        if res != 1:
-            logger.debug(f"SendInput returned {res} (GetLastError: {ctypes.windll.kernel32.GetLastError()})")
+        if sys.platform == "win32":
+            ctypes.set_last_error(0)
+        res = int(self._user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)))
+        if res == 1:
+            self._last_input_error_code = 0
+            self._last_input_error_message = None
+            return True
+
+        err = int(ctypes.get_last_error()) if sys.platform == "win32" else 0
+        self._send_input_failures += 1
+        self._last_input_error_code = err
+        msg = f"SendInput returned {res}: {_format_win32_error(err)}"
+        self._last_input_error_message = msg
+        self._log_input_warning(msg)
+        return False
 
     def move_cursor(self, x: int, y: int) -> None:
-        """Set absolute cursor position across virtual desktop bounds."""
+        """Set absolute cursor position across virtual desktop bounds with SetCursorPos fallback."""
         with self._commit_lock:
             if not self.is_input_permitted():
                 return
-            norm_x, norm_y = self._to_normalized_virtual_coords(x, y)
-            self._send_mouse_event(
+            clamped_x, clamped_y, vx, vy, vw, vh = self._clamp_virtual_coords(x, y)
+            norm_x = max(0, min(65535, int(round(((clamped_x - vx) * 65535.0) / max(1.0, float(vw - 1))))))
+            norm_y = max(0, min(65535, int(round(((clamped_y - vy) * 65535.0) / max(1.0, float(vh - 1))))))
+            ok = self._send_mouse_event(
                 MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
                 dx=norm_x,
                 dy=norm_y,
             )
+            if not ok and hasattr(self._user32, "SetCursorPos"):
+                send_err = self._last_input_error_code
+                if sys.platform == "win32":
+                    ctypes.set_last_error(0)
+                fallback_ok = bool(self._user32.SetCursorPos(clamped_x, clamped_y))
+                if fallback_ok:
+                    self._set_cursor_pos_fallbacks += 1
+                    msg = (
+                        f"SendInput failed ({_format_win32_error(send_err)}); "
+                        "moved cursor via SetCursorPos fallback (clicks may still be blocked by UIPI)"
+                    )
+                    self._last_input_error_message = msg
+                    self._log_input_warning(msg)
+                else:
+                    err2 = int(ctypes.get_last_error()) if sys.platform == "win32" else 0
+                    eff_err = err2 if err2 != 0 else send_err
+                    self._last_input_error_code = eff_err
+                    msg = f"Cursor move blocked (SendInput & SetCursorPos failed): {_format_win32_error(eff_err)}"
+                    self._last_input_error_message = msg
+                    self._log_input_warning(msg)
 
     def mouse_down(self, button: MouseButton = MouseButton.LEFT) -> None:
         """Dispatch mouse button press."""
